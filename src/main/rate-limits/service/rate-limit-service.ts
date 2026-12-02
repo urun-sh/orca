@@ -21,6 +21,7 @@ import {
   type MiniMaxRateLimitConfig,
   type AntigravityUsageEnabledResolver,
   type ClaudeOAuthUsageEnabledResolver,
+  type ClaudeSwapReadingResolver,
   type MuseUsageEnabledResolver,
   type ZcodePlanRateLimitConfig,
   type InactiveCodexAccountInfo
@@ -91,6 +92,10 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
     this.claudeOAuthUsageEnabledResolver = resolver
   }
 
+  setClaudeSwapReadingResolver(resolver: ClaudeSwapReadingResolver): void {
+    this.claudeSwapReadingResolver = resolver
+  }
+
   // Retain only readings actually received from the terminal feed.
   discardClaudeOAuthUsage(): void {
     this.claudeUsageAbortController.abort()
@@ -102,8 +107,9 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
     this.lastInactiveClaudeFetchAt = 0
     this.lastClaudeCheckCompletedAt = null
     this.activeFailureStreakByProvider.claude = 0
-    this.updateState({ ...this.state, claude: this.claudeUsageWithoutOAuth() })
-    if (!this.lastClaudeAuthSnapshot) {
+    const swap = this.claudeSwapReadingResolver?.()
+    this.updateState({ ...this.state, claude: swap ?? this.claudeUsageWithoutOAuth() })
+    if (!swap && !this.lastClaudeAuthSnapshot) {
       void this.fetchClaudeOnly({ force: true })
     }
   }

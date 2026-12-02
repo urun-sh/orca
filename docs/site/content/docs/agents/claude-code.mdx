@@ -22,6 +22,16 @@ Orca fetches your Claude usage from Anthropic with your existing Claude Code log
 
 Orca supports multiple Claude accounts and can swap between them in one click, matching the Codex flow. Switching accounts works even with live Claude sessions running — Orca holds the in-progress switch behind a guard so you don't trigger overlapping auth refreshes. See [Hot-swap Codex accounts](/docs/agents/codex-hot-swap) — the Claude flow is identical in shape.
 
+### claude-swap accounts
+
+If you manage Claude logins with [claude-swap](https://github.com/realiti4/claude-swap), Orca can show its slots beside the accounts it manages. Turn on **Settings → Accounts → claude-swap accounts**; Orca finds `cswap` on your `PATH` or in its usual install locations. With the switch off, or with `cswap` missing, Orca behaves exactly as before.
+
+- Choosing a cswap slot runs `cswap switch <slot> --json` and saves that slot as the selected account. A failed or no-op switch leaves the previous selection in place.
+- Claude Code launches on that slot's live default login — Orca injects no `CLAUDE_CONFIG_DIR` — so hooks and the status line keep working.
+- Context usage comes from `cswap list --json` (including its cache age), not from a second Anthropic poll.
+- Orca never imports, replaces, or removes cswap slots. Rename, disable, and threshold policy stay with `cswap` itself; auto-switching stays in your own cswap process.
+- cswap account rows are host-only in this release; WSL and Windows hosts are not read.
+
 ## Subagents and teams
 
 Background subagents and Agent Teams teammates can show as expandable child rows under the lead agent in the worktree agent list and [Agent Dashboard](/docs/model/agents-sessions#agent-dashboard). Selecting a child focuses the lead terminal.

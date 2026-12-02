@@ -8,6 +8,8 @@ import { fetchZcodeRateLimits } from '../providers/zcode/zcode-usage-fetcher'
 import { fetchAntigravityRateLimits } from '../providers/antigravity/antigravity-usage-fetcher'
 import { antigravityUsageDisabledSnapshot } from '../providers/antigravity/antigravity-usage-snapshot'
 import { ZCODE_PLAN_SITE_BASE_URLS } from '../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
+import { currentClaudeSwapReading } from '../providers/claude/claude-swap-oauth-usage'
+import { claudeOAuthUsageDisabledResult } from '../providers/claude/claude-usage-result'
 import { fetchMiniMaxRateLimits } from '../providers/minimax/minimax-fetcher'
 import { createHash } from 'node:crypto'
 import { fetchOpenCodeGoUsage } from '../providers/opencode-go/opencode-go-usage-source-selection'
@@ -37,6 +39,10 @@ export abstract class RateLimitServiceFullCyclePreparation extends RateLimitServ
     }
     this.rememberClaudeAuthSnapshot(claudeAuthPreparation, claudeGeneration, claudeTarget)
     const claudeProvenance = claudeAuthPreparation?.provenance ?? 'system'
+    const claudeSwapReading = currentClaudeSwapReading(
+      claudeProvenance,
+      this.claudeSwapReadingResolver?.() ?? null
+    )
     const codexTarget = this.codexFetchTarget
     const codexGeneration = this.codexFetchGeneration
     // Gate only Codex, never siblings, when its runtime is skipped (#STA-4422).
@@ -198,14 +204,17 @@ export abstract class RateLimitServiceFullCyclePreparation extends RateLimitServ
     )
     // Live display does not waive automated Retry-After gates.
     const claudeFetchGated =
+      claudeSwapReading !== null ||
       !this.isClaudeOAuthUsageEnabled() ||
       claudeGeneration !== this.claudeFetchGeneration ||
       (!options?.force && this.shouldSkipAutomatedFetch('claude', previousState.claude))
     const [claudeResult, codexResult, opencodeGoResult, kimiResult, miniMaxResult] =
       await Promise.allSettled([
-        claudeFetchGated
-          ? Promise.resolve(previousState.claude as ProviderRateLimits)
-          : fetchActiveClaudeRateLimits({
+        claudeSwapReading !== null
+          ? Promise.resolve(claudeSwapReading)
+          : claudeFetchGated
+            ? Promise.resolve(previousState.claude ?? claudeOAuthUsageDisabledResult())
+            : fetchActiveClaudeRateLimits({
               authPreparation: claudeAuthPreparation,
               allowPtyFallback: this.shouldAllowClaudePtyFallback(claudeAuthPreparation),
               allowUsagePanelSupplement: this.shouldAllowClaudeUsagePanelSupplement(),

@@ -1,5 +1,10 @@
 import type { CodexAccountSelectionTarget } from './codex/codex-selection-lane'
 import type { ClaudeAccountSwitchRunningSessions } from './claude/claude-account-switch-settings'
+import type {
+  ClaudeSwapPlan,
+  ClaudeSwapState,
+  ClaudeSwapUsage
+} from './claude/claude-swap-account-types'
 
 export type ManagedDataAccountProvider = 'opencode' | 'devin'
 
@@ -105,6 +110,26 @@ export type ClaudeManagedAccountSummary = {
   runsOnSystemDefault?: true
   /** The host folder its launches use; a legacy account's saved path may name an older one. */
   home?: string
+  /** Present only for a claude-swap slot; Orca never stores these rows in settings. */
+  origin?: 'cswap'
+  /** The cswap slot number behind the id. */
+  number?: number
+  /** The cswap alias, when one is set; it also arrives as `displayName`. */
+  alias?: string
+  /** Held out of cswap rotation until `cswap enable`. */
+  disabled?: boolean
+  /** The slot's own cswap threshold, when one is set. */
+  threshold?: number
+  /** The subscription label cswap last read, e.g. "Max 5x". */
+  plan?: ClaudeSwapPlan['label']
+  /** cswap's usage windows, already mapped from its JSON contract. */
+  usage?: ClaudeSwapUsage | null
+  usageStatus?: string
+  usageFetchedAt?: string
+  usageAgeSeconds?: number
+  loginExpiresAt?: string
+  usageError?: string
+  usageRetryAt?: string
 }
 
 /** A sign-in to a new account folder, or to a saved account's own when `accountId` is given. */
@@ -133,6 +158,8 @@ export type ClaudeRateLimitAccountsState = {
   systemDefaultHome?: string
   /** An older Orca's copy-based switching once wrote an account's login into System default. */
   systemDefaultMayBeCopied?: boolean
+  /** Why claude-swap accounts are absent or degraded; never thrown into a launch. */
+  claudeSwap?: ClaudeSwapState
 }
 
 /** A Claude switch made over runtime RPC, e.g. from the phone. */

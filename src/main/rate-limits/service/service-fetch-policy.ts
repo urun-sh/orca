@@ -25,6 +25,7 @@ import {
   type ClaudeLiveUsageWindowKind
 } from '../providers/claude/claude-live-usage-session-reports'
 import { readUserClaudeConfigDir } from '../../claude-accounts/profiles/claude-profile-paths'
+import { isClaudeSwapProvenance } from '../../../shared/agent-accounts/claude/claude-swap-account-types'
 import { getClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-installed-router'
 
 export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceFetchTargets {
@@ -39,6 +40,10 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceFetchT
   }
 
   protected claudeUsageWithoutOAuth(): ProviderRateLimits {
+    const swap = this.claudeSwapReadingResolver?.()
+    if (swap) {
+      return swap
+    }
     const live = this.liveClaudeUsage ? withoutResetWindows(this.liveClaudeUsage, Date.now()) : null
     return live?.session || live?.weekly ? live : claudeOAuthUsageDisabledResult()
   }
@@ -100,7 +105,10 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceFetchT
     fresh: ProviderRateLimits,
     previous: ProviderRateLimits | null
   ): ProviderRateLimits {
-    if (!this.isClaudeOAuthUsageEnabled()) {
+    if (
+      !this.isClaudeOAuthUsageEnabled() &&
+      !isClaudeSwapProvenance(fresh.usageMetadata?.authProvenance)
+    ) {
       return this.claudeUsageWithoutOAuth()
     }
     this.lastClaudeCheckCompletedAt = fresh.updatedAt

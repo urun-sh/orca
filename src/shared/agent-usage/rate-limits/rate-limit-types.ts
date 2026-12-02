@@ -44,7 +44,7 @@ export type RateLimitBucket = RateLimitWindow & {
   windowName?: string
 }
 
-export type UsageRateLimitSource = 'oauth' | 'cli' | 'web' | 'live-session'
+export type UsageRateLimitSource = 'oauth' | 'cli' | 'web' | 'live-session' | 'cswap'
 
 export type UsageRateLimitFailureKind =
   | 'missing-credentials'

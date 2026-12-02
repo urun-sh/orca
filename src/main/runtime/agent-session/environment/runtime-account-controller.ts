@@ -132,13 +132,22 @@ export class RuntimeAccountController {
   }
 
   async getSnapshot(): Promise<AccountsSnapshot> {
+    await this.refreshClaudeSwap()
     return readRuntimeAccountsSnapshot(this.requireServices(), () => this.dataAccountsSnapshot())
   }
 
   async getStreamSnapshot(): Promise<AccountsSnapshot> {
+    await this.refreshClaudeSwap()
     return readRuntimeAccountsSnapshot(this.requireServices(), () =>
       this.streamDataAccountsSnapshot()
     )
+  }
+
+  /** A cswap read failure leaves today's managed-account snapshot intact. */
+  private async refreshClaudeSwap(): Promise<void> {
+    await this.services?.claudeAccounts.refreshClaudeSwap().catch((error: unknown) => {
+      console.warn('[claude-swap] Failed to refresh the account roster:', error)
+    })
   }
 
   private streamDataAccountsSnapshot(): Pick<AccountsSnapshot, 'opencode' | 'devin'> {

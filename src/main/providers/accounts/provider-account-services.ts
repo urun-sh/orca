@@ -6,6 +6,8 @@ import { CodexRuntimeHomeService } from '../../codex-accounts/runtime-home-servi
 import { CodexAccountService } from '../../codex-accounts/service'
 import { ClaudeRuntimeAuthService } from '../../claude-accounts/runtime-auth-service'
 import { ClaudeAccountService } from '../../claude-accounts/service'
+import { ClaudeSwapService } from '../../claude-swap/claude-swap-service'
+import { isClaudeSwapAccountId } from '../../../shared/agent-accounts/claude/claude-swap-account-types'
 import { getInitialCodexRateLimitTarget } from '../../rate-limits/providers/codex/codex-rate-limit-target'
 import { getInitialClaudeRateLimitTarget } from '../../rate-limits/providers/claude/claude-rate-limit-target'
 import { resolveKimiHome } from '../../kimi/kimi-runtime-home'
@@ -45,6 +47,7 @@ export function createProviderAccountServices(
   const agentView = getClaudeAgentViewService()
   void agentView.reconcile(store.getSettings())
   const rateLimits = new RateLimitService()
+  const claudeSwap = new ClaudeSwapService(store)
   const codexRuntimeHome = new CodexRuntimeHomeService(store)
   const codexAccounts = new CodexAccountService(
     store,
@@ -75,6 +78,11 @@ export function createProviderAccountServices(
   )
   store.onSettingsChanged((updates, settings) => {
     void agentView.reconcile(settings)
+    if ('claudeSwapAccountsEnabled' in updates) {
+      void claudeAccounts.refreshClaudeSwap().catch((error: unknown) => {
+        console.warn('[claude-swap] Failed to refresh after enabling or disabling:', error)
+      })
+    }
     if (updates.claudeOAuthUsageEnabled === false) {
       rateLimits.discardClaudeOAuthUsage()
     } else if (updates.claudeOAuthUsageEnabled === true) {
@@ -156,6 +164,9 @@ export function createProviderAccountServices(
     apiKey: (await readZcodePlanApiKey()) ?? ''
   }))
   rateLimits.setClaudeOAuthUsageEnabledResolver(() => store.getSettings().claudeOAuthUsageEnabled)
+  rateLimits.setClaudeSwapReadingResolver(
+    () => claudeSwap.selectedUsageReading()?.rateLimits ?? null
+  )
   // Reuse the meter switch so hidden Antigravity usage does not spawn agy.
   rateLimits.setAntigravityUsageEnabledResolver(() =>
     store.getUI().statusBarItems.includes('antigravity')
@@ -185,7 +196,10 @@ export function createProviderAccountServices(
         wslLinuxAuthPath: account.wslLinuxAuthPath
       }))
     // System default has no saved id, so it is read under its own key while a saved host account is selected.
-    return selection.host ? [...inactive, { id: HOST_SYSTEM_DEFAULT_USAGE_IDS.claude }] : inactive
+    // A cswap selection already reports its own usage from `cswap list`; polling Anthropic would duplicate it.
+    return selection.host && !isClaudeSwapAccountId(selection.host)
+      ? [...inactive, { id: HOST_SYSTEM_DEFAULT_USAGE_IDS.claude }]
+      : inactive
   })
   rateLimits.setInactiveCodexAccountsResolver(() =>
     resolveInactiveCodexAccounts(store.getSettings(), (account) =>

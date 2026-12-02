@@ -23,6 +23,19 @@ export const getAccountsClaudeSearchEntries = createLocalizedCatalog(() => [
     ]
   },
   {
+    title: translate('accounts.claude.swapAccounts.title', 'claude-swap accounts'),
+    description: translate(
+      'accounts.claude.swapAccounts.description',
+      'Show the accounts claude-swap manages and switch between them from Orca. Switching runs cswap against your normal Claude login; Orca-managed accounts stay unchanged.'
+    ),
+    keywords: [
+      ...translateSearchKeyword('auto.components.settings.accounts.search.e14049e1a8', 'claude'),
+      ...translateSearchKeyword('accounts.claude.swapAccounts.keyword.cswap', 'cswap'),
+      ...translateSearchKeyword('auto.components.settings.accounts.search.5b3f18ef4a', 'switch'),
+      ...translateSearchKeyword('auto.components.settings.accounts.search.06662af91e', 'account')
+    ]
+  },
+  {
     title: translate(
       'accounts.claude.switchSessions.settingTitle',
       'When you switch accounts while Claude is running in terminals'

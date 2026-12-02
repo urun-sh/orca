@@ -13,7 +13,12 @@ import {
   installClaudeWslProfileRouter
 } from './profiles/routing/claude-profile-installed-router'
 import { ClaudeObservedConfigDirs } from './profiles/routing/claude-observed-config-dirs'
-import type { ClaudeAccountSelectionTarget } from './selection/runtime-selection'
+import {
+  getSelectedClaudeAccountIdForTarget,
+  type ClaudeAccountSelectionTarget
+} from './selection/runtime-selection'
+import { claudeSwapPreparation } from './profiles/routing/claude-account-usage-preparation'
+import { isClaudeSwapAccountId } from '../../shared/agent-accounts/claude/claude-swap-account-types'
 import type { ClaudeRuntimeAuthPreparation } from './runtime-auth/runtime-auth-types'
 
 /** `readPath` exposes a guest configDir to the host through UNC on WSL. */
@@ -55,6 +60,12 @@ export class ClaudeRuntimeAuthService {
     target?: ClaudeAccountSelectionTarget
   ): Promise<ClaudeRuntimeAuthPreparation> {
     const wsl = this.wslRouteFor(target)
+    const hostAccountId = getSelectedClaudeAccountIdForTarget(this.store.getSettings(), {
+      runtime: 'host'
+    })
+    if (!wsl && isClaudeSwapAccountId(hostAccountId)) {
+      return claudeSwapPreparation(hostAccountId, this.router.systemDefaultHome())
+    }
     // Background quota polls must not boot stopped distros.
     if (wsl && !(await this.isDistroRunning(wsl.distro))) {
       return {

@@ -249,6 +249,7 @@ export function ClaudeSwitcherForOwner({
       hasActiveRuntimeEnvironment && target.id === null && target.runtimeTarget.runtime === 'wsl'
         ? { ...target, disabled: true, detail: claudeRemoteWslDefaultUnavailableMessage() }
         : target,
+    swapAccount: findClaudeSwapAccount(accounts.accounts, target.id),
     inactiveUsage: inactiveClaudeAccounts.find((a) => a.accountId === claudeRowUsageId(target)),
     // Why local only: the hidden sign-in runs on this device, not a remote server.
     signInId: target.needsSignIn && !hasActiveRuntimeEnvironment ? target.id : null
@@ -264,7 +265,8 @@ export function ClaudeSwitcherForOwner({
   const liveActiveUsage = chatAction ? null : claude
   const rowUsage = (
     target: (typeof rows)[number]['target'],
-    inactiveUsage: (typeof rows)[number]['inactiveUsage']
+    inactiveUsage: (typeof rows)[number]['inactiveUsage'],
+    swapAccount: (typeof rows)[number]['swapAccount']
   ): React.ReactNode => {
     if (target.active && !target.needsSignIn && liveActiveUsage) {
       return (
@@ -293,6 +295,7 @@ export function ClaudeSwitcherForOwner({
   const renderRow = ({
     target,
     inactiveUsage,
+    swapAccount,
     signInId
   }: (typeof rows)[number]): React.JSX.Element => (
     <AccountSwitchRowItem
@@ -337,7 +340,9 @@ export function ClaudeSwitcherForOwner({
         ) : undefined
       }
     >
-      {target.needsSignIn && !target.usableAccountId ? null : rowUsage(target, inactiveUsage)}
+      {target.needsSignIn && !target.usableAccountId
+        ? null
+        : rowUsage(target, inactiveUsage, swapAccount)}
     </AccountSwitchRowItem>
   )
 

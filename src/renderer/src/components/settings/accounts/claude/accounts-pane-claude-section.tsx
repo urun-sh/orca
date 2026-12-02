@@ -14,6 +14,7 @@ import { Label } from '../../../ui/label'
 import { ClaudeIcon } from '../../../status-bar/accounts/provider-icons'
 import { SearchableSetting } from '../../section-layout/SearchableSetting'
 import { ClaudeOAuthUsageSetting } from './claude-oauth-usage-setting'
+import { ClaudeSwapAccountsSetting } from './claude-swap-accounts-setting'
 import { ClaudeRunningSessionSwitchSetting } from './claude-running-session-switch-setting'
 import type { AccountsPaneSectionModel } from '../accounts-pane-types'
 import {
@@ -279,6 +280,12 @@ export function renderClaudeAccountsSection(
             )}
           </div>
         </SearchableSetting>
+        <ClaudeSwapAccountsSetting
+          settings={settings}
+          updateSettings={updateSettings}
+          claudeSwap={claudeAccounts.claudeSwap}
+          recordFeatureInteraction={recordFeatureInteraction}
+        />
         {isRemoteAccountScope ? null : (
           <ClaudeOAuthUsageSetting
             settings={settings}

@@ -35,6 +35,7 @@ import {
   type ClaudeAccountSelectionTarget
 } from '../../selection/runtime-selection'
 import { wslClaudeProfilePointer } from '../wsl/claude-profile-wsl-paths'
+import { isClaudeSwapAccountId } from '../../../../shared/agent-accounts/claude/claude-swap-account-types'
 import { isDirectory, listClaudeProfileHomes } from '../claude-profile-homes'
 import {
   claudeStateFile,
@@ -95,7 +96,7 @@ export class ClaudeProfileRouter {
 
   selectedProfile(): ClaudeProfileDescriptor | null {
     const id = getSelectedClaudeAccountIdForTarget(this.args.getSettings(), { runtime: 'host' })
-    return id ? this.describe(id) : null
+    return id && !isClaudeSwapAccountId(id) ? this.describe(id) : null
   }
 
   private routedProfile(): ClaudeProfileDescriptor | null {

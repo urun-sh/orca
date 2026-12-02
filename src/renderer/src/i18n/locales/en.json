@@ -25684,6 +25684,14 @@
         "description": "Uses your Claude Code sign-in to check usage, credits, and inactive accounts. Turn off to use live terminal readings only.",
         "about": "About Claude usage polling"
       },
+      "swapAccounts": {
+        "title": "claude-swap accounts",
+        "description": "Show the accounts claude-swap manages and switch between them from Orca. Switching runs cswap against your normal Claude login; Orca-managed accounts stay unchanged.",
+        "rowSource": "claude-swap",
+        "keyword": {
+          "cswap": "cswap"
+        }
+      },
       "organizationSuffix": "Organization ···{{suffix}}",
       "personalOrganization": "Personal"
     },

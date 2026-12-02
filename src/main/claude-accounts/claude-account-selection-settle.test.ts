@@ -7,6 +7,7 @@ import type { GlobalSettings } from '../../shared/settings/global-settings-types
 import type { ClaudeManagedAccount } from '../../shared/agent-accounts/managed-account-types'
 import { createEmptyRateLimitState } from '../../shared/agent-usage/rate-limits/rate-limit-state-factory'
 import { ClaudeAccountService } from './service'
+import { ClaudeSwapService } from '../claude-swap/claude-swap-service'
 
 // Listing accounts must never reach the real Keychain.
 vi.mock('../macos-keychain/generic-password', async (importOriginal) => ({
@@ -97,4 +98,58 @@ it('tells chat checks only when a selection settles, and none while it is uncert
   await service.selectAccount(null)
   expect(told).toHaveLength(3)
   expect(told[2]!()).toBe(true)
+})
+
+// A missing cswap binary must leave the managed roster and selection exactly as they were.
+it('lists and selects managed accounts when claude-swap is absent', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'claude-selection-no-swap-'))
+  roots.push(root)
+  let settings: GlobalSettings = {
+    ...getDefaultSettings('/tmp'),
+    claudeManagedAccounts: [account],
+    activeClaudeManagedAccountId: 'a',
+    activeClaudeManagedAccountIdsByRuntime: { host: 'a', wsl: {} },
+    claudeSwapAccountsEnabled: true
+  }
+  const runtimeAuth = {
+    router: {
+      accountHome: (id: string) => join(root, id, 'home'),
+      userConfigDir: () => join(root, 'personal'),
+      systemDefaultHome: () => join(root, 'personal'),
+      copiedLoginIntoSystemDefault: () => false,
+      coveredBySystemDefault: () => false
+    },
+    syncForCurrentSelection: vi.fn(async () => {}),
+    publishAll: vi.fn(async () => {}),
+    prepareAccountFolder: vi.fn(),
+    removeAccountFolder: vi.fn(),
+    getRuntimeConfigDir: () => '/unused'
+  }
+  const swap = new ClaudeSwapService(
+    { getSettings: () => settings },
+    { env: { PATH: '' }, home: root, platform: 'linux' }
+  )
+  const service = new ClaudeAccountService(
+    {
+      getSettings: () => settings,
+      updateSettings: (patch) => {
+        settings = { ...settings, ...patch }
+      }
+    },
+    {
+      evictInactiveClaudeCache: vi.fn(),
+      refreshForClaudeAccountChange: vi.fn(async () => createEmptyRateLimitState())
+    },
+    runtimeAuth,
+    swap
+  )
+  await service.refreshClaudeSwap()
+  const state = service.listAccounts()
+  expect(state.accounts.map((entry) => entry.id)).toEqual(['a'])
+  expect(state.claudeSwap).toEqual({
+    status: 'missing',
+    message: 'claude-swap was not found on PATH.'
+  })
+  await service.selectAccount(null)
+  expect(settings.activeClaudeManagedAccountId).toBeNull()
 })

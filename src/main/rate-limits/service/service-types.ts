@@ -68,6 +68,8 @@ export type ZcodePlanResolvedConfig = {
 
 export type AntigravityUsageEnabledResolver = () => boolean
 export type ClaudeOAuthUsageEnabledResolver = () => boolean
+/** The selected cswap slot's cached reading; null when Orca is not on a cswap account. */
+export type ClaudeSwapReadingResolver = () => ProviderRateLimits | null
 export type MuseUsageEnabledResolver = () => boolean
 export type ActiveRateLimitProvider = ProviderRateLimits['provider']
 export type ActiveProviderState = {

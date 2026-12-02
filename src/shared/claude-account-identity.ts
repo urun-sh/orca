@@ -3,6 +3,8 @@ export type ClaudeAccountIdentity = {
   organizationUuid?: string | null
   managedAuthRuntime?: 'host' | 'wsl'
   wslDistro?: string | null
+  /** A cswap slot is a distinct login even when it names the same email and org. */
+  origin?: 'cswap'
 }
 
 export function claudeAccountDistroKey(distro: string | null | undefined): string {
@@ -18,6 +20,7 @@ export function claudeAccountIdentityKey(account: ClaudeAccountIdentity): string
     email,
     account.organizationUuid?.trim() || null,
     account.managedAuthRuntime ?? 'host',
-    account.managedAuthRuntime === 'wsl' ? claudeAccountDistroKey(account.wslDistro) : null
+    account.managedAuthRuntime === 'wsl' ? claudeAccountDistroKey(account.wslDistro) : null,
+    account.origin ?? null
   ])
 }

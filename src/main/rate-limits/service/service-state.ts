@@ -18,6 +18,7 @@ import {
   type MiniMaxRateLimitConfig,
   type AntigravityUsageEnabledResolver,
   type ClaudeOAuthUsageEnabledResolver,
+  type ClaudeSwapReadingResolver,
   type MuseUsageEnabledResolver,
   type ZcodePlanRateLimitConfig,
   DEFAULT_POLL_MS
@@ -129,6 +130,7 @@ export abstract class RateLimitServiceState {
     | (() => ZcodePlanRateLimitConfig | Promise<ZcodePlanRateLimitConfig>)
     | null = null
   protected claudeOAuthUsageEnabledResolver: ClaudeOAuthUsageEnabledResolver | null = null
+  protected claudeSwapReadingResolver: ClaudeSwapReadingResolver | null = null
   protected antigravityUsageEnabledResolver: AntigravityUsageEnabledResolver | null = null
   protected antigravityFetchTarget: LocalAccountRuntimeTarget = { runtime: 'host', wslDistro: null }
   protected antigravityAccountUsageRecorder: AntigravityAccountUsageRecorder | null = null

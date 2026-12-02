@@ -130,60 +130,70 @@ export function renderClaudeAccountRow(
                     account.organizationName,
                     plan,
                     namedEmail,
-                    formatAccountTimestamp(account.lastAuthenticatedAt, intlLocale)
+                    swapAccount
+                      ? t('accounts.claude.swapAccounts.rowSource', 'claude-swap')
+                      : formatAccountTimestamp(account.lastAuthenticatedAt, intlLocale)
                   ]
             )}
           </span>
         </button>
         <div className="flex shrink-0 items-center justify-end gap-1 max-md:w-full max-md:flex-wrap">
-          <AccountRenameButton
-            t={t}
-            disabled={claudeAction === `remove:${account.id}`}
-            pending={renamingAccountKeys.has(`claude:${account.id}`)}
-            onRename={() => setRenameTarget(renameTargetFor('claude', account, accountRuntimeView))}
-          />
-          <ButtonGroup>
+          {swapAccount ? null : (
+            <AccountRenameButton
+              t={t}
+              disabled={claudeAction === `remove:${account.id}`}
+              pending={renamingAccountKeys.has(`claude:${account.id}`)}
+              onRename={() =>
+                setRenameTarget(renameTargetFor('claude', account, accountRuntimeView))
+              }
+            />
+          )}
+          {swapAccount ? null : (
+            <ButtonGroup>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void reauthenticate(false)
+                }}
+                disabled={isBusy}
+                className="h-6 px-2 text-muted-foreground hover:text-foreground"
+              >
+                {isReauthing ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3" />
+                )}
+                {t('accounts.claude.signInAgain', 'Sign in again')}
+              </Button>
+              {canOfferClaudeSignInLink(accountRuntimeView.runtime) ? (
+                <ClaudeSignInLinkMenu
+                  variant="ghost"
+                  disabled={isRemoteAccountScope || isBusy}
+                  onCopyLink={() => void reauthenticate(true)}
+                />
+              ) : null}
+            </ButtonGroup>
+          )}
+          {swapAccount ? null : (
             <Button
               variant="ghost"
               size="xs"
               onClick={(event) => {
                 event.stopPropagation()
-                void reauthenticate(false)
+                setRemoveClaudeTarget({
+                  id: account.id,
+                  runtime: getProviderAccountRuntime(account)
+                })
               }}
               disabled={isBusy}
-              className="h-6 px-2 text-muted-foreground hover:text-foreground"
+              className="h-6 px-2 text-muted-foreground hover:text-destructive"
             >
-              {isReauthing ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <RefreshCw className="size-3" />
-              )}
-              {t('accounts.claude.signInAgain', 'Sign in again')}
+              <Trash2 className="size-3" />
+              {t('auto.components.settings.AccountsPane.db209ee572', 'Remove')}
             </Button>
-            {canOfferClaudeSignInLink(accountRuntimeView.runtime) ? (
-              <ClaudeSignInLinkMenu
-                variant="ghost"
-                disabled={isRemoteAccountScope || isBusy}
-                onCopyLink={() => void reauthenticate(true)}
-              />
-            ) : null}
-          </ButtonGroup>
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={(event) => {
-              event.stopPropagation()
-              setRemoveClaudeTarget({
-                id: account.id,
-                runtime: getProviderAccountRuntime(account)
-              })
-            }}
-            disabled={isBusy}
-            className="h-6 px-2 text-muted-foreground hover:text-destructive"
-          >
-            <Trash2 className="size-3" />
-            {t('auto.components.settings.AccountsPane.db209ee572', 'Remove')}
-          </Button>
+          )}
         </div>
       </div>
     </div>

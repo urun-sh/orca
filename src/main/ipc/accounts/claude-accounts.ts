@@ -16,7 +16,10 @@ export function registerClaudeAccountHandlers(
   moveUnheldSessions: MoveUnheldClaudeSessions
 ): void {
   claudeAccounts.setWslSignInLinkOpener((signInLink) => openAccountSignInLink('claude', signInLink))
-  ipcMain.handle('claudeAccounts:list', () => claudeAccounts.listAccounts())
+  ipcMain.handle('claudeAccounts:list', async () => {
+    await claudeAccounts.refreshClaudeSwap()
+    return claudeAccounts.listAccounts()
+  })
   ipcMain.handle(
     'claudeAccounts:add',
     (_event, args?: ClaudeAccountSelectionTarget & { copyLink?: boolean }) =>

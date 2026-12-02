@@ -3,6 +3,7 @@ import { fetchActiveClaudeRateLimits } from '../providers/claude/claude-active-u
 import { fetchCodexRateLimits } from '../providers/codex/codex-fetcher'
 import { fetchGrokRateLimits } from '../providers/grok/grok-fetcher'
 import { readGrokAuthSession } from '../providers/grok/grok-auth'
+import { currentClaudeSwapReading } from '../providers/claude/claude-swap-oauth-usage'
 import type { ProviderRateLimits } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 
 export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFullCycleApplication {
@@ -100,12 +101,32 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
       return
     }
     this.rememberClaudeAuthSnapshot(claudeAuthPreparation, claudeGeneration, claudeTarget)
+    const claudeProvenance = claudeAuthPreparation?.provenance ?? 'system'
+    const swapReading = currentClaudeSwapReading(
+      claudeProvenance,
+      this.claudeSwapReadingResolver?.() ?? null
+    )
+    if (swapReading) {
+      // cswap owns this login: never spend Anthropic quota re-reading it here.
+      const claude = swapReading
+      this.trackActiveFailureStreak('claude', claude)
+      this.rememberUsageReadingAccount(
+        'claude',
+        claudeTarget,
+        claudeAuthPreparation?.configDir,
+        claudeProvenance
+      )
+      this.updateState({
+        ...this.state,
+        claude: this.applyStalePolicy(claude, this.state.claude)
+      })
+      return
+    }
     // After the snapshot: statusLine posts are dropped until one names the selected account.
     if (!oauthEnabled || !this.isClaudeOAuthUsageEnabled()) {
       this.updateState({ ...this.state, claude: this.claudeUsageWithoutOAuth() })
       return
     }
-    const claudeProvenance = claudeAuthPreparation?.provenance ?? 'system'
     const previousState = this.state
 
     this.updateState({

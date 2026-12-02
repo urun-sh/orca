@@ -16,9 +16,13 @@ import { runClaudeLoginSession } from './sign-in/claude-login-session'
 import { runClaudePastedCodeLogin } from './sign-in/claude-pasted-code-login'
 import type { HostAccountSignInChannel } from '../../shared/agent-accounts/host-account-sign-in-types'
 import type { ClaudeRuntimeAuthService } from './runtime-auth-service'
-import type { ClaudeAccountSelectionTarget } from './selection/runtime-selection'
+import {
+  getSelectedClaudeAccountIdForTarget,
+  type ClaudeAccountSelectionTarget
+} from './selection/runtime-selection'
 import type { NetworkProxySettings } from '../../shared/network/network-proxy'
 import type { ClaudeSelectionOutcome } from './selection/claude-account-selection-sync'
+import type { ClaudeSwapService } from '../claude-swap/claude-swap-service'
 
 // Sign-in only reads the proxy, so selection and registration never see network fields.
 type ClaudeAccountServiceStore = Omit<ClaudeAccountStore, 'getSettings'> & {
@@ -46,13 +50,18 @@ export class ClaudeAccountService {
 
   constructor(
     private readonly store: ClaudeAccountServiceStore,
-    rateLimits: ClaudeAccountUsage,
+    private readonly rateLimits: ClaudeAccountUsage,
     private readonly runtimeAuth: ClaudeAccountRuntime &
       Pick<ClaudeRuntimeAuthService, 'getRuntimeConfigDir'>,
+    private readonly claudeSwap: ClaudeSwapService | null = null,
     private readonly runLoginCommand = runClaudeCommandProcess
   ) {
-    this.selection = new ClaudeAccountSelection(store, rateLimits, runtimeAuth, (outcome) =>
-      this.selectionSettled(outcome)
+    this.selection = new ClaudeAccountSelection(
+      store,
+      rateLimits,
+      runtimeAuth,
+      (outcome) => this.selectionSettled(outcome),
+      claudeSwap
     )
     this.registration = new ClaudeAccountRegistration({
       store,
@@ -77,6 +86,35 @@ export class ClaudeAccountService {
 
   listAccounts(): ClaudeRateLimitAccountsState {
     return this.selection.list()
+  }
+
+  /** Refresh claude-swap before a roster read; a cswap failure never reaches the caller as a throw. */
+  async refreshClaudeSwap(): Promise<void> {
+    if (!this.claudeSwap) {
+      return
+    }
+    const before = getSelectedClaudeAccountIdForTarget(this.store.getSettings(), {
+      runtime: 'host'
+    })
+    await this.claudeSwap.refresh({ force: true }).catch((error: unknown) => {
+      console.warn('[claude-swap] Could not read accounts:', error)
+    })
+    if (this.claudeSwap.state().status === 'disabled') {
+      return
+    }
+    this.selection.pruneSavedSelection()
+    const after = getSelectedClaudeAccountIdForTarget(this.store.getSettings(), { runtime: 'host' })
+    if (before !== after) {
+      await this.runtimeAuth.syncForCurrentSelection({ runtime: 'host' })
+    }
+    // A selected cswap slot's usage is already in the fresh list; surface it without a second poll.
+    if (this.claudeSwap.selectedUsageReading()) {
+      this.rateLimits
+        .refreshForClaudeAccountChange(undefined, { runtime: 'host' })
+        .catch((error: unknown) =>
+          console.warn('[claude-swap] Could not update usage after a read:', error)
+        )
+    }
   }
 
   addAccount(

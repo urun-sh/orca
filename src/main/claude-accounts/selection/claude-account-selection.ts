@@ -5,7 +5,6 @@ import type {
 } from '../../../shared/agent-accounts/managed-account-types'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import {
-  getManagedAccountDisplayName,
   normalizeManagedAccountDisplayName,
   withManagedAccountDisplayName
 } from '../../../shared/agent-accounts/managed-account-display-names'
@@ -13,7 +12,6 @@ import type { RateLimitService } from '../../rate-limits/service/rate-limit-serv
 import { claudeStateFile, readClaudeFolderLogin } from '../sign-in/claude-account-folder'
 import { readClaudeOAuthCredentials } from '../../rate-limits/providers/claude/claude-oauth-credentials'
 import { resolveLoginShellEnvironment } from '../../startup/shell-environment/login-shell-environment'
-import { savedWslClaudeAccountHome } from '../profiles/wsl/claude-profile-wsl-paths'
 import type { ClaudeRuntimeAuthService } from '../runtime-auth-service'
 import {
   getClaudeSelectionTargetForAccount,
@@ -22,7 +20,6 @@ import {
   normalizeClaudeAccountSelectionTarget,
   normalizeClaudeRuntimeSelection,
   pruneInvalidClaudeRuntimeSelection,
-  removeClaudeAccountIdFromSelection,
   setSelectedClaudeAccountIdForTarget,
   type ClaudeAccountSelectionTarget
 } from './runtime-selection'
@@ -34,9 +31,6 @@ import {
 
 export const CLAUDE_ACCOUNT_NEEDS_SIGN_IN_MESSAGE =
   'Sign in to this Claude account again before selecting it.'
-
-export const CLAUDE_ACCOUNT_FOLDER_IN_USE_MESSAGE =
-  "Orca couldn't delete this Claude account's folder. Quit any Claude running in this account, then remove it again."
 
 export type ClaudeAccountSettings = Pick<
   GlobalSettings,
@@ -79,7 +73,11 @@ export class ClaudeAccountSelection {
     private readonly rateLimits: ClaudeAccountUsage,
     private readonly runtimeAuth: ClaudeAccountRuntime,
     /** A saved selection reached new launches (`moved`: running agents may need to follow it). */
-    private readonly selectionApplied: (outcome: ClaudeSelectionOutcome) => void = () => {}
+    private readonly selectionApplied: (outcome: ClaudeSelectionOutcome) => void = () => {},
+    private readonly claudeSwap: Pick<
+      ClaudeSwapService,
+      'accounts' | 'accountIds' | 'state' | 'switchTo'
+    > | null = null
   ) {}
 
   /** Saves and publishes a selection, restoring the earlier one on failure. */
@@ -89,20 +87,33 @@ export class ClaudeAccountSelection {
     (outcome) => this.selectionApplied(outcome)
   )
 
+  /** Drop a cswap selection a successful read no longer lists. */
+  pruneSavedSelection(): void {
+    this.pruneSelection()
+  }
+
   list(): ClaudeRateLimitAccountsState {
     this.pruneSelection()
     const settings = this.store.getSettings()
     const selection = normalizeClaudeRuntimeSelection(settings)
-    const accounts = settings.claudeManagedAccounts
-      .map((account): ClaudeManagedAccountSummary => {
+    const accounts = [
+      ...settings.claudeManagedAccounts.map((account): ClaudeManagedAccountSummary => {
         try {
-          return this.summarize(account)
+          return summarizeClaudeAccount(
+            this.runtimeAuth.router,
+            settings.managedAccountDisplayNames,
+            account
+          )
         } catch (error) {
           console.warn('[claude-accounts] Could not read account folder:', error)
-          return { ...this.savedSummary(account), needsSignIn: true }
+          return {
+            ...savedClaudeAccountSummary(settings.managedAccountDisplayNames, account),
+            needsSignIn: true
+          }
         }
-      })
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+      }),
+      ...(this.claudeSwap?.accounts() ?? [])
+    ].sort((a, b) => b.updatedAt - a.updatedAt)
     const userConfigDir = this.runtimeAuth.router.userConfigDir()
     // Throttle parsing of the large, frequently rewritten personal state file.
     const systemDefault =
@@ -120,51 +131,14 @@ export class ClaudeAccountSelection {
         : {}),
       ...(systemDefault && this.runtimeAuth.router.copiedLoginIntoSystemDefault()
         ? { systemDefaultMayBeCopied: true }
-        : {})
+        : {}),
+      ...(this.claudeSwap ? { claudeSwap: this.claudeSwap.state() } : {})
     }
   }
 
-  private summarize(account: ClaudeManagedAccount): ClaudeManagedAccountSummary {
-    const summary = this.savedSummary(account)
-    if (account.managedAuthRuntime === 'wsl') {
-      // Avoid starting stopped distros; only legacy layouts are known to need sign-in.
-      return savedWslClaudeAccountHome(account) ? summary : { ...summary, needsSignIn: true }
-    }
-    const home = this.runtimeAuth.router.accountHome(account.id)
-    const login = readClaudeFolderLogin(claudeStateFile(home))
-    if (login) {
-      return {
-        ...summary,
-        home,
-        email: login.email,
-        organizationUuid: login.organizationUuid,
-        organizationName: login.organizationName
-      }
-    }
-    // Allow System default to supply the login until the account signs in separately.
-    return this.runtimeAuth.router.coveredBySystemDefault(account.id)
-      ? { ...summary, home, runsOnSystemDefault: true }
-      : { ...summary, home, needsSignIn: true }
-  }
-
-  private savedSummary(account: ClaudeManagedAccount): ClaudeManagedAccountSummary {
-    const displayName = getManagedAccountDisplayName(
-      this.store.getSettings().managedAccountDisplayNames,
-      'claude',
-      account.id
-    )
-    return {
-      id: account.id,
-      email: account.email,
-      ...(displayName ? { displayName } : {}),
-      managedAuthRuntime: account.managedAuthRuntime ?? 'host',
-      wslDistro: account.wslDistro ?? null,
-      authMethod: account.authMethod ?? 'unknown',
-      organizationUuid: account.organizationUuid ?? null,
-      organizationName: account.organizationName ?? null,
-      createdAt: account.createdAt,
-      updatedAt: account.updatedAt,
-      lastAuthenticatedAt: account.lastAuthenticatedAt
+  remove(accountId: string): Promise<ClaudeRateLimitAccountsState> {
+    if (isClaudeSwapAccountId(accountId)) {
+      return Promise.reject(new Error('Remove this account with claude-swap.'))
     }
   }
 
@@ -177,43 +151,13 @@ export class ClaudeAccountSelection {
       normalizeClaudeRuntimeSelection(settings),
       accountId
     )
-    // Stop new launches from selecting the folder before deleting it.
-    await this.applySelection(settings, target, {
-      activeClaudeManagedAccountId:
-        settings.activeClaudeManagedAccountId === accountId ? null : nextSelection.host,
-      activeClaudeManagedAccountIdsByRuntime: nextSelection
-    })
-    this.selectionApplied(wasSelected ? 'moved' : 'unchanged')
-    try {
-      await this.runtimeAuth.removeAccountFolder(accountId, target)
-    } catch (error) {
-      // Keep the account available to retry folder deletion.
-      console.warn('[claude-accounts] Could not delete the account folder:', error)
-      throw new Error(CLAUDE_ACCOUNT_FOLDER_IN_USE_MESSAGE)
-    }
-    // Re-read after the folder delete: a rename may have landed meanwhile.
-    const remaining = this.store.getSettings()
-    const names = withManagedAccountDisplayName(
-      remaining.managedAccountDisplayNames,
-      'claude',
-      accountId,
-      null
-    )
-    this.saveSettings({
-      claudeManagedAccounts: remaining.claudeManagedAccounts.filter(
-        (entry) => entry.id !== accountId
-      ),
-      ...(names ? { managedAccountDisplayNames: names } : {})
-    })
-    // Removing the last account also removes the selection file.
-    await this.runtimeAuth.syncForCurrentSelection(target)
-    this.rateLimits.evictInactiveClaudeCache(accountId)
-    this.refreshUsage(wasSelected ? accountId : undefined, target)
-    return this.list()
   }
 
   /** Names only; the account's record, sign-in and selection stay untouched. */
   rename(accountId: string, displayName: string | null): ClaudeRateLimitAccountsState {
+    if (isClaudeSwapAccountId(accountId)) {
+      throw new Error('Rename this account with claude-swap.')
+    }
     this.requireAccount(accountId)
     const names = withManagedAccountDisplayName(
       this.store.getSettings().managedAccountDisplayNames,
@@ -231,6 +175,9 @@ export class ClaudeAccountSelection {
     accountId: string | null,
     target?: ClaudeAccountSelectionTarget
   ): Promise<ClaudeRateLimitAccountsState> {
+    if (accountId !== null && isClaudeSwapAccountId(accountId)) {
+      return this.selectSwap(accountId)
+    }
     let effectiveTarget = target
     if (accountId !== null) {
       const account = this.requireAccount(accountId)
@@ -247,7 +194,11 @@ export class ClaudeAccountSelection {
       }
       // CLI and paired clients bypass the renderer's sign-in check. An identity file alone can't
       // start Claude, and chats follow the selection on their next start.
-      const summary = this.summarize(account)
+      const summary = summarizeClaudeAccount(
+        this.runtimeAuth.router,
+        this.store.getSettings().managedAccountDisplayNames,
+        account
+      )
       if (
         summary.needsSignIn ||
         (summary.home && !summary.runsOnSystemDefault && (await accountHoldsNoLogin(summary.home)))
