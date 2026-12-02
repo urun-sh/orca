@@ -13,6 +13,10 @@ const MAX_CONSECUTIVE_FAILURES = 3
 const CHECKPOINT_FRAMES = 1000
 // Commits that landed during a checkpoint leave a tail; the WAL restarts only once that drains.
 const CATCH_UP_IDLE_MS = 100
+// As the stores' own writers wait (the journal and orchestration databases use 5000): a lock window
+// they would survive must not turn this worker's checkpoint into a failure. PASSIVE checkpoints
+// still return at once when they cannot take the checkpoint lock, so nothing ever queues behind it.
+const CHECKPOINT_BUSY_TIMEOUT_MS = 5000
 
 type CheckpointResult = { id: number; ok: boolean; catchUp?: boolean; unsupported?: boolean }
 
@@ -45,7 +49,7 @@ parentPort.on('message', ({ id, path, force }) => {
     const url = pathToFileURL(path);
     url.searchParams.set('mode', 'rw');
     db = new DatabaseSync(url);
-    db.exec('PRAGMA busy_timeout = 1000');
+    db.exec('PRAGMA busy_timeout = ${CHECKPOINT_BUSY_TIMEOUT_MS}');
     const frames = db.prepare('PRAGMA wal_checkpoint(NOOP)');
     const before = frames.get();
     const pending = before.log - before.checkpointed;

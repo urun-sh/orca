@@ -15,6 +15,7 @@ import {
 import { JournalCheckpointOwner } from './database/journal-checkpoint-owner'
 import { journalWalWriterRelief } from './database/journal-wal-writer-relief'
 import { JournalSqlBatch, JournalSqlBatchError } from './journal-sql-batch'
+import { runJournalSqlBatchSurvivingLocks } from './journal-sql-batch-lock-retry'
 import { JournalSqlCommand } from './journal-sql-command'
 import {
   applyJournalSqlWriteRequest,
@@ -245,11 +246,17 @@ async function runWrites(
       throw fault
     }
     assertJournalWritable(readOnly, 'database')
-    const result = await writer.run(
-      list,
-      (request) => applyJournalSqlWriteRequest(context, request),
-      journalSqlWriteDurability(list),
-      urgent
+    // A lock the store's busy_timeout could not outlast is waited out with jitter, so a short
+    // contention window survives instead of surfacing as a failed lifecycle write.
+    const result = await runJournalSqlBatchSurvivingLocks(
+      () =>
+        writer.run(
+          list,
+          (request) => applyJournalSqlWriteRequest(context, request),
+          journalSqlWriteDurability(list),
+          urgent
+        ),
+      { onRetry: () => forks?.rollback() }
     )
     forks!.acknowledge()
     // All acknowledged commits precede a fault notice; it never retracts a successful COMMIT.

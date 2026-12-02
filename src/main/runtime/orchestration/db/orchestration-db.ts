@@ -28,6 +28,9 @@ import { UNRELEASED_MINTED_WORKER_TERMINAL_SQL } from './worker-terminal/worker-
 import { installWorkerDockSchema } from './schema/worker-dock-schema'
 import { WorkerDockSourcePresence } from './worker-dock-source-presence'
 
+/** Every connection beside this store waits the same deadline, so a lock window one survives, all do. */
+export const ORCHESTRATION_BUSY_TIMEOUT_MS = 5000
+
 class OrchestrationDbCore {
   readonly crewChanges = new CrewChanges()
   db: Database.Database
@@ -67,7 +70,7 @@ class OrchestrationDbCore {
   constructor(dbPath: (string & {}) | ':memory:') {
     this.db = new Database(dbPath)
     // First, so opening beside another connection's checkpoint waits rather than failing.
-    this.db.pragma('busy_timeout = 5000')
+    this.db.pragma(`busy_timeout = ${ORCHESTRATION_BUSY_TIMEOUT_MS}`)
     // Before WAL and any table, so a new file returns free pages in bounded steps; an existing one needs a VACUUM.
     this.db.pragma('auto_vacuum = INCREMENTAL')
     this.db.pragma('journal_mode = WAL')

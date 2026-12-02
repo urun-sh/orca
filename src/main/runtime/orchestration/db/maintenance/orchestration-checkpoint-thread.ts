@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { spawnWorkerThread } from '../../../../worker-threads/worker-thread-spawn'
+import { ORCHESTRATION_BUSY_TIMEOUT_MS } from '../orchestration-db'
 import type { OrchestrationDb } from '../orchestration-db'
 
 // Checks often while other connections commit, rarely while none do, so an idle database barely wakes it.
@@ -32,7 +33,9 @@ const [major, minor, patch] = db.prepare('SELECT sqlite_version() AS v').get().v
 if (!(major > 3 || (major === 3 && (minor > 51 || (minor === 51 && patch >= 3))))) {
   throw new Error('SQLite ' + major + '.' + minor + '.' + patch + ' cannot checkpoint off the writer');
 }
-db.exec('PRAGMA busy_timeout = 1000;');
+// The same deadline the store's own connections wait, so a lock window the store survives does not
+// end this connection's checkpoint early; PASSIVE checkpoints still return while they cannot lock.
+db.exec('PRAGMA busy_timeout = ${ORCHESTRATION_BUSY_TIMEOUT_MS};');
 const frames = db.prepare('PRAGMA wal_checkpoint(NOOP)');
 const checkpoint = db.prepare('PRAGMA wal_checkpoint(PASSIVE)');
 const version = db.prepare('PRAGMA data_version');
