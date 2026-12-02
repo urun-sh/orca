@@ -56,7 +56,7 @@ export function createProviderAccountServices(
     options.codexAccountLifecycle
   )
   const claudeRuntimeAuth = new ClaudeRuntimeAuthService(store)
-  const claudeAccounts = new ClaudeAccountService(store, rateLimits, claudeRuntimeAuth)
+  const claudeAccounts = new ClaudeAccountService(store, rateLimits, claudeRuntimeAuth, claudeSwap)
   // Chats' agents (a bot's too) keep the account they launched with: idle ones restart on the new one.
   claudeAccounts.onSelectionApplied((committed) => {
     void releaseIdleChatsOnOtherAccount(getStructuredAgentSessionHost(), 'claude', committed)
@@ -208,5 +208,10 @@ export function createProviderAccountServices(
   )
   // Every host runs the poll timer; ticks fetch only while a window or remote reader watches.
   rateLimits.start({ fetchImmediately: false })
+  void claudeSwap
+    .refresh()
+    .catch((error: unknown) =>
+      console.warn('[claude-swap] Could not read accounts at startup:', error)
+    )
   return { rateLimits, codexRuntimeHome, codexAccounts, claudeRuntimeAuth, claudeAccounts }
 }

@@ -23,6 +23,11 @@ import {
   setSelectedClaudeAccountIdForTarget,
   type ClaudeAccountSelectionTarget
 } from './runtime-selection'
+import { isClaudeSwapAccountId } from '../../../shared/agent-accounts/claude/claude-swap-account-types'
+import { selectClaudeSwapAccount } from './claude-swap-account-selection'
+import { removeClaudeManagedAccount } from './claude-account-removal'
+import { savedClaudeAccountSummary, summarizeClaudeAccount } from './claude-account-summary'
+import type { ClaudeSwapService } from '../../claude-swap/claude-swap-service'
 import { hostSystemDefaultUsageId } from '../../../shared/agent-accounts/host-system-default-usage'
 import {
   claudeSelectionApplier,
@@ -140,15 +145,19 @@ export class ClaudeAccountSelection {
     if (isClaudeSwapAccountId(accountId)) {
       return Promise.reject(new Error('Remove this account with claude-swap.'))
     }
-  }
-
-  async remove(accountId: string): Promise<ClaudeRateLimitAccountsState> {
-    const account = this.requireAccount(accountId)
-    const settings = this.store.getSettings()
-    const target = getClaudeSelectionTargetForAccount(account)
-    const wasSelected = getSelectedClaudeAccountIdForTarget(settings, target) === accountId
-    const nextSelection = removeClaudeAccountIdFromSelection(
-      normalizeClaudeRuntimeSelection(settings),
+    return removeClaudeManagedAccount(
+      {
+        getSettings: () => this.store.getSettings(),
+        requireAccount: (id) => this.requireAccount(id),
+        saveSettings: (patch) => this.saveSettings(patch),
+        applySelection: (previous, target, next) => this.applySelection(previous, target, next),
+        selectionApplied: (outcome) => this.selectionApplied(outcome),
+        refreshUsage: (outgoingAccountId, target) => this.refreshUsage(outgoingAccountId, target),
+        removeAccountFolder: (id, target) => this.runtimeAuth.removeAccountFolder(id, target),
+        syncForCurrentSelection: (target) => this.runtimeAuth.syncForCurrentSelection(target),
+        evictInactiveClaudeCache: (id) => this.rateLimits.evictInactiveClaudeCache(id),
+        list: () => this.list()
+      },
       accountId
     )
   }
@@ -228,6 +237,24 @@ export class ClaudeAccountSelection {
     return this.list()
   }
 
+  private selectSwap(accountId: string): Promise<ClaudeRateLimitAccountsState> {
+    const swap = this.claudeSwap
+    if (!swap) {
+      return Promise.reject(new Error('claude-swap accounts are turned off.'))
+    }
+    return selectClaudeSwapAccount(
+      {
+        getSettings: () => this.store.getSettings(),
+        applySelection: (previous, target, next) => this.applySelection(previous, target, next),
+        selectionApplied: (outcome) => this.selectionApplied(outcome),
+        refreshUsage: (outgoingAccountId, target) => this.refreshUsage(outgoingAccountId, target),
+        list: () => this.list()
+      },
+      swap,
+      accountId
+    )
+  }
+
   /** Usage failures must not undo account changes. */
   refreshUsage(
     outgoingAccountId: string | null | undefined,
@@ -261,6 +288,11 @@ export class ClaudeAccountSelection {
     const settings = this.store.getSettings()
     const current = normalizeClaudeRuntimeSelection(settings)
     const next = pruneInvalidClaudeRuntimeSelection(current, settings.claudeManagedAccounts)
+    const swapIds = this.claudeSwap?.accountIds()
+    // A failed cswap read is not proof the selected slot vanished.
+    if (isClaudeSwapAccountId(current.host) && (swapIds === null || swapIds?.has(current.host))) {
+      next.host = current.host
+    }
     if (
       next.host !== settings.activeClaudeManagedAccountId ||
       JSON.stringify(next) !== JSON.stringify(current)

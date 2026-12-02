@@ -56,7 +56,9 @@ export function renderClaudeAccountRow(
   const isBusy = claudeAction !== 'idle' || accountRuntimeUnavailable
   const accountRuntimeView = getProviderAccountRuntime(account)
   const accountLabel = getManagedAccountPrimaryLabel(account)
-  const plan = getObservedAccountPlan(claudeAccountPlans, account.id, accountRuntimeView)
+  const swapAccount = account.origin === 'cswap'
+  const plan =
+    account.plan ?? getObservedAccountPlan(claudeAccountPlans, account.id, accountRuntimeView)
   // A named row keeps its sign-in email visible, most of all when it needs signing in.
   const namedEmail = account.displayName ? account.email : null
   const reauthenticate = (copyLink: boolean): Promise<void> =>

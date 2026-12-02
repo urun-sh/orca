@@ -48,6 +48,7 @@ import { AccountSwitchSection, AccountSwitchSignedOutHeading } from './AccountSw
 import { AccountSwitchRowItem } from './AccountSwitchRowItem'
 import { ProviderDetailsMenu } from '../usage/ProviderDetailsMenu'
 import { claudeInactiveUsageId } from '../../../../../shared/agent-accounts/claude/claude-system-default-usage'
+import { ClaudeSwapAccountUsageRow, findClaudeSwapAccount } from './claude-swap-account-usage-row'
 import { claudeSwitcherScope } from './claude-switcher-scope'
 import { getOwnerAccountRows } from './owner-account-rows'
 import {
@@ -268,6 +269,9 @@ export function ClaudeSwitcherForOwner({
     inactiveUsage: (typeof rows)[number]['inactiveUsage'],
     swapAccount: (typeof rows)[number]['swapAccount']
   ): React.ReactNode => {
+    if (swapAccount) {
+      return <ClaudeSwapAccountUsageRow account={swapAccount} />
+    }
     if (target.active && !target.needsSignIn && liveActiveUsage) {
       return (
         <AccountUsageGauge
