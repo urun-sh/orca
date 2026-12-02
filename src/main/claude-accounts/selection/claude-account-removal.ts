@@ -3,6 +3,7 @@ import type {
   ClaudeManagedAccountRuntimeSelection,
   ClaudeRateLimitAccountsState
 } from '../../../shared/agent-accounts/managed-account-types'
+import { withManagedAccountDisplayName } from '../../../shared/agent-accounts/managed-account-display-names'
 import {
   getClaudeSelectionTargetForAccount,
   normalizeClaudeRuntimeSelection,
