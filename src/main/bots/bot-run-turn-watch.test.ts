@@ -37,7 +37,10 @@ import type {
   AgentJournalTurnLifecycleState
 } from '../../shared/agent-session/journal/agent-session-journal-types'
 import type { AgentJournalTurnOutcome } from '../../shared/agent-status/lifecycle/agent-turn-outcome'
-import { watchBotTurnEnds } from './bot-run-turn-watch'
+import { watchBotTurnEnds, type BotTurnEnd } from './bot-run-turn-watch'
+import { deliverBotRunResult } from './bot-run-results'
+import type { Bot } from '../../shared/bot-types'
+import { ANSWERED_TOGETHER_RESULT_NOTE } from '../../shared/automations/history/automation-run-answered-together'
 import { agentSessionFailureFact } from '../../shared/agent-session/failures/agent-session-failure'
 import { agentSessionFailureWords } from '../../shared/agent-session/failures/agent-session-failure-words'
 import { structuredAgentSessionRefusalLine } from '../../shared/agent-session/requests/structured-agent-session-turn-failure'
@@ -146,6 +149,24 @@ function chatJournal(agent: 'codex' | 'claude' | 'pi', turn: AgentJournalItemIde
               userItemId: agentJournalSubmissionKey('person')
             },
             options: { turnScope: { kind: 'thread' }, fence: 1 }
+          },
+          now++
+        )
+      ),
+    /** The agent's reply inside the turn, as the provider's rows land. */
+    say: (text: string) =>
+      transaction(() =>
+        applyJournalDomainItem(
+          db,
+          target,
+          {
+            kind: 'item',
+            identity: { provider: 'codex', threadId: 'thread', turnId: 'turn-1', ordinal: 7 },
+            body: { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }] },
+            options: {
+              turnScope: { kind: 'turn', turnItemId: agentJournalItemKey(turn) },
+              fence: 1
+            }
           },
           now++
         )
@@ -354,6 +375,100 @@ it('a Pi run steered into a turn waits for it, and fails when that turn fails', 
     person: accepted.get('person')!,
     run: () => accepted.get('run')!
   })
+})
+
+const RUN_RESULT = 'Sandbox ready: 3 of 3 hosts answered.'
+
+/** Delivers an ended turn the way the automation dispatcher does, counting the result posts. */
+async function deliverEnded(ended: BotTurnEnd, posted: string[]) {
+  return deliverBotRunResult(
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the chat path the result takes calls only sendToChat
+    {
+      sendToChat: async (_bot, text) => void posted.push(text)
+    } as never,
+    {
+      automation: { id: 'a1', name: 'Sandbox readiness', dtstart: 0, bot: undefined },
+      run: { id: 'r1', trigger: 'scheduled' },
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the chat path the result takes reads only the bot's identity
+      bot: { id: 'b1', name: 'Sentry' } as Bot,
+      target: { runsIn: 'new', resultsTo: 'chat', letBotReact: true },
+      sessionId: 'chat',
+      ended
+    }
+  )
+}
+
+it('a run batched with another message still posts its result when their turn succeeds', async () => {
+  const echoes = createCodexDispatchEchoes()
+  const sent = (clientMessageId: string, via: AgentJournalTurnJoin) => {
+    echoes.arm(clientMessageId)
+    echoes.expect(
+      clientMessageId,
+      'thread',
+      via,
+      [{ type: 'text', text: clientMessageId }],
+      'turn-1'
+    )
+    return echoes.sentVia(clientMessageId)
+  }
+  const journal = chatJournal('codex', codexTurnLifecycleIdentity('chat', 'turn-1'))
+  // The person's message opens the turn; the run's prompt goes into it while it runs — the
+  // batching an inbound reply causes — and the turn answers both and succeeds.
+  journal.admit('person')
+  journal.dispatch({
+    clientMessageId: 'person',
+    state: 'pending',
+    turnScope: { kind: 'thread' },
+    fence: 1
+  })
+  journal.writeTurn('running')
+  journal.accept('person', codexAcceptedSend('chat', codexEcho(0), sent('person', 'start')))
+  const fingerprint = journal.admit('run')
+  journal.dispatch({
+    clientMessageId: 'run',
+    state: 'pending',
+    turnScope: { kind: 'turn', turnItemId: journal.turnItemId },
+    fence: 1
+  })
+  journal.accept('run', codexAcceptedSend('chat', codexEcho(0), sent('run', 'steer')))
+  journal.say(RUN_RESULT)
+  journal.writeTurn('completed', 'success')
+
+  const host = {
+    subscribeTurnCompletions: () => () => {},
+    subscribe: async () => () => {},
+    history: async () => ({ ok: false }),
+    currentWork: async () => null,
+    journalReads: async () => ({ operationWindow: async () => journal.window() })
+  }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the fake implements every host read the watch makes; its journal reads are the real ones
+  const ended = await watchBotTurnEnds(host as never).next({
+    sessionId: 'chat',
+    clientMessageId: 'run',
+    fingerprint
+  })
+
+  const posted: string[] = []
+  const completion = await deliverEnded(ended, posted)
+  // The turn's reply posts as the run's result, once, exactly as an unbatched run's would.
+  expect(posted).toEqual([`Result of "Sandbox readiness":\n\n${RUN_RESULT}`])
+  expect(completion.status).toBe('completed')
+  // The record still says the turn was shared; an unbatched run's record says nothing of it.
+  expect(completion.error).toBe(ANSWERED_TOGETHER_RESULT_NOTE)
+  const unbatchedPosted: string[] = []
+  const unbatched = await deliverEnded({ outcome: 'success', message: RUN_RESULT }, unbatchedPosted)
+  expect(unbatchedPosted).toEqual(posted)
+  expect(unbatched.status).toBe('completed')
+  expect(unbatched.error).toBeUndefined()
+  expect(
+    unbatched.outputSnapshot && 'content' in unbatched.outputSnapshot
+      ? unbatched.outputSnapshot.content
+      : null
+  ).toBe(
+    completion.outputSnapshot && 'content' in completion.outputSnapshot
+      ? completion.outputSnapshot.content
+      : null
+  )
 })
 
 it("a run whose Codex never started says why, not only that the turn didn't finish", async () => {
