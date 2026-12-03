@@ -1,6 +1,7 @@
 import type Database from '../../sqlite/sync-database'
 import { storageCapacityErrorCode } from '../../../shared/errors/storage-capacity-error'
 import { isSqliteDriverError } from '../../sqlite/sqlite-read-failure'
+import { JOURNAL_BUSY_TIMEOUT_MS } from './database/journal-database'
 
 export type JournalSqlBatchOutcome<Value> =
   | { committed: true; value: Value }
@@ -77,7 +78,9 @@ export class JournalSqlBatch {
       if (durability !== 'normal') {
         this.db.pragma('synchronous=FULL')
         if (durability === 'retirement') {
-          this.db.pragma('busy_timeout=0')
+          // Maintenance batched beside a durable save (a page reclaim, a fork page) keeps the
+          // store's own deadline instead of failing a lock the writer would have waited out.
+          this.db.pragma(`busy_timeout=${JOURNAL_BUSY_TIMEOUT_MS}`)
           this.db.pragma('fullfsync=ON')
           this.db.pragma('checkpoint_fullfsync=ON')
         }
