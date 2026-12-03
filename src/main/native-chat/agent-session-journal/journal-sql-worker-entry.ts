@@ -31,7 +31,7 @@ import { installWorkerSendLedger } from '../../worker-threads/worker-send-ledger
 import { JournalSqlQueueClock, journalSqlTimedGate } from './journal-sql-writer-timing'
 import { JournalSqlWriterQueue } from './journal-sql-writer-queue'
 import { JournalSqlWalParking } from './journal-sql-wal-parking'
-
+import { journalRetentionStepRequest, replyJournalRetentionStep } from './journal-retention-sql'
 installWorkerSendLedger('orca-journal-sql-writer')
 
 function legacyDestinationMain(filename: string): string {
@@ -163,7 +163,9 @@ async function drain(): Promise<void> {
   const urgent = pending.every((request) => request.urgent)
   const writes = pending.filter(
     (request): request is JournalSqlWriteRequest =>
-      request.command.type !== 'close' && request.command.type !== 'promote'
+      request.command.type !== 'close' &&
+      request.command.type !== 'promote' &&
+      !journalRetentionStepRequest(request)
   )
   const close = pending.find((request) => request.command.type === 'close')
   const database = db
@@ -210,6 +212,14 @@ async function drain(): Promise<void> {
   for (const request of retried ? [] : pending) {
     clock.forget(request.id)
   }
+  await replyJournalRetentionStep(
+    pending,
+    reply,
+    stateDirectory,
+    workerData.filename,
+    database,
+    !readOnly
+  )
   if (close) {
     try {
       if (!readOnly && db) {
