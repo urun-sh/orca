@@ -16,6 +16,10 @@ export type AutomationRunStatus =
 
 export type AutomationRunTrigger = 'scheduled' | 'manual' | 'event'
 
+/** Stamped on a run the finaliser had to recreate because its row vanished mid-run. */
+export const AUTOMATION_RUN_RECOVERY_NOTE =
+  'This completion was recorded by the run finaliser after its run row went missing.'
+
 /** Statuses a run can never leave; only these are safe to evict from history. */
 /**
  * The time a run is listed under everywhere (list, detail, rail, run tables): its scheduled
@@ -136,6 +140,8 @@ export type AutomationRun = {
   /** Localizes `error`; old records omit it and clients show `error` as stored. */
   errorCode?: string
   errorParams?: Record<string, string | number>
+  /** Set only when the finaliser recreated a vanished row: says the completion is real. */
+  recoveryNote?: string
   startedAt: number | null
   dispatchedAt: number | null
   /**
@@ -177,6 +183,11 @@ export type AutomationRunsPage = {
 
 export type AutomationDispatchResult = Pick<AutomationRun, 'handledInTurn'> & {
   runId: string
+  /** The dispatcher's run identity, supplied by a finaliser so a vanished row can be recreated. */
+  automationId?: string
+  scheduledFor?: number
+  /** Original trigger of a recreated row; absent means scheduled. */
+  trigger?: AutomationRunTrigger
   sessionKind?: 'terminal' | 'chat'
   chatSessionId?: string | null
   status: AutomationRunStatus

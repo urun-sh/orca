@@ -177,18 +177,23 @@ export class AutomationRunCompletionWatcher {
   ): Promise<void> {
     // Preserve a final result already recorded.
     const current = this.readRun(run.automationId, run.id)
-    if (!current || isFinalAutomationRunStatus(current.status)) {
+    if (current && isFinalAutomationRunStatus(current.status)) {
       return
     }
+    // A vanished row still gets the completion: the persistence layer recreates it from this identity.
+    const active = current ?? run
     await this.markDispatchResult({
       runId: run.id,
+      automationId: run.automationId,
+      scheduledFor: run.scheduledFor,
+      trigger: run.trigger,
       status: observation.status,
-      workspaceId: current.workspaceId,
-      sessionKind: current.sessionKind,
-      chatSessionId: current.chatSessionId,
-      terminalSessionId: current.terminalSessionId,
-      terminalPaneKey: current.terminalPaneKey,
-      terminalPtyId: current.terminalPtyId,
+      workspaceId: active.workspaceId,
+      sessionKind: active.sessionKind,
+      chatSessionId: active.chatSessionId,
+      terminalSessionId: active.terminalSessionId,
+      terminalPaneKey: active.terminalPaneKey,
+      terminalPtyId: active.terminalPtyId,
       outputSnapshot: observation.outputSnapshot ?? null,
       error: observation.error ?? null,
       errorCode: observation.errorCode ?? null,
