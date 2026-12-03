@@ -39,6 +39,7 @@ import { resolveUncommittedStructuredCreate } from './structured-agent-session-p
 import { ORCA_LAYOUT_OWNER_IS_MAIN } from '../../../../../../shared/workspace-layout/layout-owner-switch'
 import { structuredAgentSessionClosedBeforeCreate } from './structured-agent-session-close-before-create'
 import type { ChatTabPlacement } from '../../../../session-tabs/chat/agent-session-tab-layout'
+import { newChatAdmissionRefusal } from './structured-agent-session-admission'
 
 export type PreparedStructuredAgentSessionCreate = {
   host: StructuredAgentSessionHost
@@ -277,6 +278,8 @@ export async function createStructuredAgentSessionForWorktree(args: {
   worktree: string
   agent: StructuredAgentId
   activate: boolean
+  /** New chats are admitted against the live-session cap; workers, bots and automations are exempt. */
+  newChatAdmission: 'new-chat' | 'exempt'
   optionsMode?: 'replace-model-selection'
   options?: Readonly<Record<string, string>>
   tabId?: string
@@ -289,6 +292,12 @@ export async function createStructuredAgentSessionForWorktree(args: {
   beforeFirstMessage?: () => void | Promise<void>
   beforeDelivery?: () => boolean
 }): Promise<AgentSessionMutationResult<AgentSessionAttachResult>> {
+  if (args.newChatAdmission === 'new-chat') {
+    const refusal = newChatAdmissionRefusal()
+    if (refusal) {
+      return { ok: false, refusal }
+    }
+  }
   // An at-rest create's ledger row is keyed by its intent, as a client's create is.
   const envelope = args.atRest
     ? {

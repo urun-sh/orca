@@ -10,6 +10,8 @@ export function isAgentSessionCreateAdmissionRefusal(
   refusal: Pick<AgentSessionWireRefusal, 'code' | 'details'>
 ): boolean {
   return (
+    (refusal.code === 'agent_session_admission_capacity' &&
+      refusal.details?.reason === 'newChatAdmissionCap') ||
     ((refusal.code === 'agent_session_conflict' ||
       refusal.code === 'agent_session_ownership_unknown') &&
       refusal.details?.reason === 'conversationHeldElsewhere') ||

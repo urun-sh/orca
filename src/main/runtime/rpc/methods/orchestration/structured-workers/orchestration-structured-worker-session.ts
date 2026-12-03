@@ -170,6 +170,7 @@ export async function createStructuredWorkerSession(args: {
       },
       worktree: `id:${args.worktreeId}`,
       agent: args.agent,
+      newChatAdmission: 'exempt',
       // Absent, the host seeds the user's saved selection — the same fallback a chat gets.
       ...(args.options ? { options: args.options } : {}),
       ...(structuredWorkerModelReplacesSavedSelection(args.agent, args.options?.model)

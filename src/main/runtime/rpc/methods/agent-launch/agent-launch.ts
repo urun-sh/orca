@@ -58,6 +58,8 @@ import {
 
 type HostLaunchContext = RpcContext & {
   agentLaunchPolicy?: { onSurfacePublished?: (surface: AgentLaunchResult) => void }
+  /** Automations and other background launches keep running above the new-chat cap. */
+  newChatAdmissionExempt?: true
 }
 
 async function runAgentLaunch(
@@ -302,7 +304,7 @@ export const AGENT_LAUNCH_METHODS = [
 /** In-process schedules and RPC callers share admission, factories and prompt settlement. */
 export async function launchAgentOnHost(
   { operationId, ...params }: AgentLaunchParams,
-  context: RpcContext,
+  context: RpcContext & { newChatAdmissionExempt?: true },
   policy?: HostLaunchContext['agentLaunchPolicy']
 ): Promise<AgentLaunchResult> {
   const host = { ...context, agentLaunchPolicy: policy }

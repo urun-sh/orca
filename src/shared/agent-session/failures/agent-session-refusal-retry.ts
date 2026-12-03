@@ -24,6 +24,7 @@ export function agentSessionRefusalOperationState(
     case 'agent_session_conflict':
     case 'agent_session_ownership_unknown':
     case 'agent_session_operation_capacity':
+    case 'agent_session_admission_capacity':
     case 'agent_session_identity_required':
     case 'agent_session_journal_unreadable':
     case 'execution_owner_reconciling':
