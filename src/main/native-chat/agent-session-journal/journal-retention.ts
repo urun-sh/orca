@@ -7,14 +7,14 @@ import { join } from 'node:path'
 import type { JournalSqlDatabase } from './database/journal-sql-database'
 import type { JournalSqlMaintenance, JournalSqlMaintenanceResult } from './journal-sql-maintenance'
 import type { StructuredAgentSessionLogger } from '../agent-session-wire/host/structured-agent-session-logger'
-import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
-import { agentSessionLeaseIsReleased } from '../../../shared/agent-session/lifecycle/leases/agent-session-lease-adjudication'
-import { agentSessionRecordLastUsedAt } from '../../runtime/agent-session/records/agent-session-record-forget'
+import {
+  forgetIdleSessions,
+  RETENTION_LOCK_RETRIES,
+  type JournalRetentionHost
+} from './journal-retention-forget'
 import {
   isArchiveResult,
-  isDiscardPage,
   isFinishResult,
-  isForgottenRead,
   isRetentionRead,
   JOURNAL_RETENTION_SESSION_TABLE,
   stampJournalArchive
@@ -23,36 +23,19 @@ import type { JournalRetentionUploader } from './journal-retention-r2'
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 const RETRY_MS = 24 * 60 * 60 * 1000
+/** A startup run repeats only after this much time since the last attempt, never on every restart. */
+const ON_START_GUARD_MS = 24 * 60 * 60 * 1000
 const TICK_MS = 30 * 60 * 1000
 const FIRST_TICK_MS = 10 * 60 * 1000
 const RETENTION_AGE_MS = 7 * 24 * 60 * 60 * 1000
-const LOCK_RETRIES = 5
 const LOCK_RETRY_MAX_MS = 800
-/** Chat-discard pages are bounded; this only bounds a pathological loop that never drains. */
-const MAX_DISCARD_PAGES = 200_000
 /** Marker file (in the state directory): touching it forces the next tick to run once. */
 const FORCE_MARKER = 'journal-retention-force'
 
-export type JournalRetentionHost = {
-  serialize: <T>(sessionId: string, task: () => Promise<T>) => Promise<T>
-  hasSession: (sessionId: string) => boolean
-  isSessionTabVisible: (sessionId: string) => boolean
-  setSessionTabVisibility: (sessionId: string, visible: boolean) => Promise<void> | void
-  deps: {
-    store: {
-      /** The store's own in-memory records: the authority a forget must agree with. */
-      listRecords: () => readonly AgentSessionRecord[]
-      forgetIdleChat: (
-        forget: { sessionId: string; location: AgentSessionRecord['location']; idleBefore: number },
-        stillWanted: () => Promise<boolean>
-      ) => Promise<boolean>
-    }
-    hasOpenDispatch?: (record: Pick<AgentSessionRecord, 'sessionId' | 'location'>) => boolean
-  }
-}
-
 export type JournalRetentionDeps = {
   journalDatabase: Pick<JournalSqlDatabase, 'readOnly' | 'isClosed' | 'stateDirectory'>
+  /** ORCA_JOURNAL_RETENTION_ON_START, read once at scheduler install: one guarded run at startup. */
+  onStart?: boolean
   /** Each operation runs alone on the writer, through the journal's own serialization seam. */
   maintain: (operation: JournalSqlMaintenance) => Promise<JournalSqlMaintenanceResult>
   stateDirectory: string
@@ -70,6 +53,11 @@ export type JournalRetentionRun = {
   sessionsDeleted: number
   bytesBefore: number
   bytesAfter: number
+}
+
+/** Truthy only for "1" or "true" in any case; anything else, including unset, is off. */
+export function journalRetentionOnStart(env: NodeJS.ProcessEnv = process.env): boolean {
+  return /^(1|true)$/i.test(env.ORCA_JOURNAL_RETENTION_ON_START ?? '')
 }
 
 /** Starts the weekly timer; returns its stop. Disabled without R2 config or on a read-only store. */
@@ -91,12 +79,17 @@ export function scheduleJournalRetention(deps: JournalRetentionDeps): () => void
 export class JournalRetention {
   private timer: ReturnType<typeof setInterval> | null = null
   private first: ReturnType<typeof setTimeout> | null = null
+  private startup: ReturnType<typeof setTimeout> | null = null
   private running = false
   private stopped = false
 
   constructor(private readonly deps: JournalRetentionDeps) {}
 
   start(): void {
+    if (this.deps.onStart) {
+      this.startup = setTimeout(() => void this.startupTick(), 0)
+      this.startup.unref?.()
+    }
     this.first = setTimeout(() => void this.tick(), FIRST_TICK_MS)
     this.first.unref?.()
     this.timer = setInterval(() => void this.tick(), this.deps.intervalMs ?? TICK_MS)
@@ -112,6 +105,10 @@ export class JournalRetention {
     if (this.first) {
       clearTimeout(this.first)
       this.first = null
+    }
+    if (this.startup) {
+      clearTimeout(this.startup)
+      this.startup = null
     }
   }
 
@@ -129,6 +126,40 @@ export class JournalRetention {
     } finally {
       this.running = false
     }
+  }
+
+  /** The startup run: same path as a due weekly run, gated by the 24 h guard, never blocking. */
+  async startupTick(): Promise<JournalRetentionRun | null> {
+    if (this.running || this.stopped || this.deps.journalDatabase.isClosed) {
+      return null
+    }
+    this.running = true
+    try {
+      return await this.runOnStartup()
+    } catch (error) {
+      this.report(error)
+      return null
+    } finally {
+      this.running = false
+    }
+  }
+
+  private async runOnStartup(): Promise<JournalRetentionRun | null> {
+    const now = this.deps.now?.() ?? Date.now()
+    const state = await this.maintain({ kind: 'retention-state' }, 0)
+    if (!isRetentionRead(state)) {
+      throw new Error('journal retention state read returned no state')
+    }
+    const { lastAttemptAt } = state.state
+    if (lastAttemptAt !== null && now < lastAttemptAt + ON_START_GUARD_MS) {
+      const ageHours = Math.floor((now - lastAttemptAt) / (60 * 60 * 1000))
+      this.deps.logger.warn(
+        `chat journal retention on-start skipped: last run ${ageHours}h ago, guard is 24h`,
+        { scope: 'journal-retention' }
+      )
+      return null
+    }
+    return await this.attemptRun(now)
   }
 
   private report(error: unknown): void {
@@ -159,7 +190,11 @@ export class JournalRetention {
     if (!isRetentionDue(state.state, now) && !forced) {
       return null
     }
-    // One attempt marker before anything else: a failed run retries a day later, not every tick.
+    return await this.attemptRun(now)
+  }
+
+  /** One attempt marker before anything else: a failed run retries a day later, not every tick. */
+  private async attemptRun(now: number): Promise<JournalRetentionRun> {
     await this.maintain({ kind: 'retention-attempt', now }, 0)
     return await this.run(now)
   }
@@ -188,8 +223,11 @@ export class JournalRetention {
       await uploader.putObjectBytes(`${key}.json`, manifest)
       await uploader.verifyObjectBytes(`${key}.json`, manifest)
       // Only a verified upload may delete: everything below refuses to run without one.
-      const sessionsDeleted = await this.forgetCandidates(now - RETENTION_AGE_MS)
-      await this.drainForgottenPages()
+      const sessionsDeleted = await forgetIdleSessions(
+        this.deps.host,
+        (operation, retries) => this.maintain(operation, retries),
+        now - RETENTION_AGE_MS
+      )
       const finished = await this.maintain(
         {
           kind: 'retention-finish',
@@ -201,7 +239,7 @@ export class JournalRetention {
           sessionsDeleted,
           bytesBefore: archive.bytesBefore
         },
-        LOCK_RETRIES
+        RETENTION_LOCK_RETRIES
       )
       if (!isFinishResult(finished)) {
         throw new Error('journal retention finish returned no outcome')
@@ -221,72 +259,6 @@ export class JournalRetention {
     } finally {
       // The archive is on R2 or the run failed; the worker's temp copy is dead weight either way.
       await rm(archive.tempDir, { recursive: true, force: true }).catch(() => undefined)
-    }
-  }
-
-  /** Through the record store, so the in-memory record state and tabs forget with the rows. */
-  private async forgetCandidates(cutoff: number): Promise<number> {
-    const stale = this.deps.host.deps.store
-      .listRecords()
-      .filter(
-        (record) =>
-          agentSessionRecordLastUsedAt(record) < cutoff &&
-          agentSessionLeaseIsReleased(record.lease) &&
-          record.lastTurn?.state !== 'open'
-      )
-    let deleted = 0
-    for (const record of stale) {
-      const forgotten = await this.deps.host.serialize(record.sessionId, async () => {
-        if (
-          this.deps.host.hasSession(record.sessionId) ||
-          this.deps.host.deps.hasOpenDispatch?.(record)
-        ) {
-          return false
-        }
-        const tabShown = this.deps.host.isSessionTabVisible(record.sessionId)
-        const forgot = await this.deps.host.deps.store.forgetIdleChat(
-          { sessionId: record.sessionId, location: record.location, idleBefore: cutoff },
-          async () => agentSessionRecordLastUsedAt(record) < cutoff
-        )
-        if (forgot && tabShown) {
-          await this.deps.host.setSessionTabVisibility(record.sessionId, false)
-        }
-        return forgot
-      })
-      if (forgotten) {
-        deleted += 1
-      }
-    }
-    return deleted
-  }
-
-  /** Every forgotten chat's rows, page by bounded page, so this run can hand the file to VACUUM. */
-  private async drainForgottenPages(): Promise<void> {
-    let after: string | null = null
-    let pages = 0
-    for (;;) {
-      const read = await this.maintain({ kind: 'retention-forgotten', after }, 0)
-      if (!isForgottenRead(read)) {
-        throw new Error('journal retention forgotten read returned no ids')
-      }
-      if (read.ids.length === 0) {
-        return
-      }
-      for (const sessionId of read.ids) {
-        for (;;) {
-          if (++pages > MAX_DISCARD_PAGES) {
-            throw new Error('journal retention discard pages exceeded their bound')
-          }
-          const page = await this.maintain({ kind: 'chat-discard', sessionId }, LOCK_RETRIES)
-          if (!isDiscardPage(page)) {
-            throw new Error('journal retention discard page returned no page')
-          }
-          if (!page.more) {
-            break
-          }
-        }
-      }
-      after = read.ids.at(-1)!
     }
   }
 
