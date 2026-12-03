@@ -293,7 +293,7 @@ export async function createStructuredAgentSessionForWorktree(args: {
   beforeDelivery?: () => boolean
 }): Promise<AgentSessionMutationResult<AgentSessionAttachResult>> {
   if (args.newChatAdmission === 'new-chat') {
-    const refusal = newChatAdmissionRefusal()
+    const refusal = newChatAdmissionRefusal({ sessionId: args.envelope.sessionId })
     if (refusal) {
       return { ok: false, refusal }
     }

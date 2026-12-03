@@ -75,7 +75,7 @@ export async function handleStructuredAgentSessionCreate(
   }
   // Attach-shaped creates continue an existing location; only an intent create starts a new chat.
   if ('worktree' in params) {
-    const refusal = newChatAdmissionRefusal()
+    const refusal = newChatAdmissionRefusal({ sessionId: params.envelope.sessionId })
     if (refusal) {
       return { ok: false, refusal }
     }

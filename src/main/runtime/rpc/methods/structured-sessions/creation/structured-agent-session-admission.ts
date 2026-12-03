@@ -54,11 +54,20 @@ export function admitNewChatStart(args: {
   }
 }
 
-/** Null admits; a refusal is already safe to return before any create effect. */
-export function newChatAdmissionRefusal(
+/** Null admits; a refusal is already safe to return before any create effect.
+ *  A create that replays or retries an existing chat is never a new admission. */
+export function newChatAdmissionRefusal(args?: {
+  sessionId?: string
   log?: (line: string) => void
-): AgentSessionWireRefusal | null {
-  const liveCount = getStructuredAgentSessionHost()?.chatSessionCount() ?? 0
-  const admission = admitNewChatStart({ cap: newChatAdmissionCap(), liveCount, log })
+}): AgentSessionWireRefusal | null {
+  const host = getStructuredAgentSessionHost()
+  if (args?.sessionId && host?.deps.store.getConversation(args.sessionId)) {
+    return null
+  }
+  const admission = admitNewChatStart({
+    cap: newChatAdmissionCap(),
+    liveCount: host?.chatSessionCount() ?? 0,
+    log: args?.log
+  })
   return admission.admitted ? null : admission.refusal
 }
