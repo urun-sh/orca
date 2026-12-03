@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from '../../sqlite/sync-database'
+import type { JournalSqlDatabase } from './database/journal-sql-database'
 import {
   closeTestAgentSessionDatabase,
   openTestAgentSessionDatabase,
@@ -14,7 +15,12 @@ import { agentSessionRecordFixture } from '../testing/agent-session-record-test-
 import { encodeAgentSessionRecord } from '../../../shared/agent-session/lifecycle/records/agent-session-record-stored-form'
 import { journalDomainDatabasePath } from './database/journal-host-database'
 import { journalRetentionR2Config } from './journal-retention-r2'
-import { JournalRetention, type JournalRetentionDeps } from './journal-retention'
+import {
+  journalRetentionOnStart,
+  JournalRetention,
+  type JournalRetentionDeps
+} from './journal-retention'
+import { isRetentionRead, type JournalRetentionState } from './journal-retention-state'
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = Date.UTC(2026, 11, 3, 12, 0, 0)
@@ -117,7 +123,7 @@ function retentionDeps(
   directory: string,
   uploader: ReturnType<typeof stubUploader> | null,
   now: () => number
-): Pick<JournalRetentionDeps, 'stateDirectory' | 'logger' | 'uploader' | 'now'> {
+): Pick<JournalRetentionDeps, 'stateDirectory' | 'logger' | 'uploader' | 'now' | 'onStart'> {
   return {
     stateDirectory: directory,
     logger: {
@@ -131,7 +137,7 @@ function retentionDeps(
 
 async function openRetentionFixture(
   directory: string,
-  deps: Pick<JournalRetentionDeps, 'stateDirectory' | 'logger' | 'uploader' | 'now'>
+  deps: Pick<JournalRetentionDeps, 'stateDirectory' | 'logger' | 'uploader' | 'now' | 'onStart'>
 ) {
   const journalDatabase = await openTestAgentSessionDatabase(directory)
   const store = await openTestAgentSessionRecordStore(directory)
@@ -255,4 +261,133 @@ it('reads endpoint, bucket and credentials only from the environment', () => {
     secretAccessKey: 'secret'
   })
   expect(journalRetentionR2Config({ ORCA_R2_ENDPOINT: 'https://example.r2' })).toBeNull()
+})
+
+const HOUR = 60 * 60 * 1000
+
+async function readState(
+  journalDatabase: Pick<JournalSqlDatabase, 'serialize'>
+): Promise<JournalRetentionState> {
+  const read = await journalDatabase.serialize('journal-retention', (writer) =>
+    writer.maintain({ kind: 'retention-state' })
+  )
+  if (!isRetentionRead(read)) {
+    throw new Error('journal retention state read returned no state')
+  }
+  return read.state
+}
+
+/**
+ * Starts under fake clocks and advances until `done` or a full 10 s window has passed; the
+ * run's promises flush between steps, so no wall-clock wait is involved.
+ */
+async function startAndAdvance(
+  retention: JournalRetention,
+  done: () => boolean | Promise<boolean>
+): Promise<void> {
+  vi.useFakeTimers()
+  retention.start()
+  for (let step = 0; step < 100; step++) {
+    if (await done()) {
+      break
+    }
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  vi.useRealTimers()
+}
+
+it('with the flag off, startup schedules no run even without persisted state', async () => {
+  const directory = freshDirectory()
+  await seed(directory, [sessionId(1)], 10)
+  const uploader = stubUploader()
+  const { journalDatabase, retention } = await openRetentionFixture(
+    directory,
+    retentionDeps(directory, uploader, () => NOW)
+  )
+  await startAndAdvance(retention, () => false)
+  retention.stop()
+  expect(uploader.uploads).toEqual([])
+  expect((await readState(journalDatabase)).lastAttemptAt).toBeNull()
+  await closeTestAgentSessionDatabase(directory)
+})
+
+it('with the flag on and no state, startup runs once and persists the outcome', async () => {
+  const directory = freshDirectory()
+  await seed(directory, [sessionId(1)], 10)
+  const uploader = stubUploader()
+  const deps = { ...retentionDeps(directory, uploader, () => NOW), onStart: true }
+  const { journalDatabase, retention } = await openRetentionFixture(directory, deps)
+  await startAndAdvance(retention, async () => (await readState(journalDatabase)).lastRun !== null)
+  retention.stop()
+  expect(uploader.uploads.filter((upload) => upload.key.endsWith('.db'))).toHaveLength(1)
+  expect((await readState(journalDatabase)).lastAttemptAt).toBe(NOW)
+  // The persisted outcome is the guard: a second startup inside 24 h must not repeat.
+  expect(await retention.startupTick()).toBeNull()
+  expect(uploader.uploads.filter((upload) => upload.key.endsWith('.db'))).toHaveLength(1)
+  await closeTestAgentSessionDatabase(directory)
+})
+
+it('with the flag on and the last run 1 h old, startup skips with one line', async () => {
+  const directory = freshDirectory()
+  await seed(directory, [sessionId(1)], 10)
+  const first = await openRetentionFixture(directory, {
+    ...retentionDeps(directory, stubUploader(), () => NOW),
+    onStart: true
+  })
+  await startAndAdvance(
+    first.retention,
+    async () => (await readState(first.journalDatabase)).lastRun !== null
+  )
+  first.retention.stop()
+  await closeTestAgentSessionDatabase(directory)
+
+  const restartedUploader = stubUploader()
+  const restartedDeps = {
+    ...retentionDeps(directory, restartedUploader, () => NOW + HOUR),
+    onStart: true
+  }
+  const restarted = await openRetentionFixture(directory, restartedDeps)
+  expect(await restarted.retention.startupTick()).toBeNull()
+  expect(restartedUploader.uploads).toEqual([])
+  const warnings = vi.mocked(restartedDeps.logger.warn).mock.calls
+  expect(warnings).toHaveLength(1)
+  expect(warnings[0]?.[0] ?? '').toContain('skipped')
+  expect(warnings[0]?.[0] ?? '').toContain('1h')
+  expect(warnings[0]?.[1]?.scope).toBe('journal-retention')
+  await closeTestAgentSessionDatabase(directory)
+})
+
+it('with the flag on and the last run 25 h old, startup runs exactly once', async () => {
+  const directory = freshDirectory()
+  await seed(directory, [sessionId(1)], 10)
+  const first = await openRetentionFixture(directory, {
+    ...retentionDeps(directory, stubUploader(), () => NOW),
+    onStart: true
+  })
+  await startAndAdvance(
+    first.retention,
+    async () => (await readState(first.journalDatabase)).lastRun !== null
+  )
+  first.retention.stop()
+  await closeTestAgentSessionDatabase(directory)
+
+  const restartedUploader = stubUploader()
+  const restarted = await openRetentionFixture(directory, {
+    ...retentionDeps(directory, restartedUploader, () => NOW + 25 * HOUR),
+    onStart: true
+  })
+  expect(await restarted.retention.startupTick()).not.toBeNull()
+  expect(restartedUploader.uploads.some((upload) => upload.key.endsWith('.db'))).toBe(true)
+  // One run, not one per restart: a further startup inside the guard does nothing.
+  expect(await restarted.retention.startupTick()).toBeNull()
+  expect(restartedUploader.uploads.filter((upload) => upload.key.endsWith('.db'))).toHaveLength(1)
+  await closeTestAgentSessionDatabase(directory)
+})
+
+it('treats only "1" and "true", in any case, as the on-start flag', () => {
+  expect(journalRetentionOnStart({ ORCA_JOURNAL_RETENTION_ON_START: '1' })).toBe(true)
+  expect(journalRetentionOnStart({ ORCA_JOURNAL_RETENTION_ON_START: 'TRUE' })).toBe(true)
+  expect(journalRetentionOnStart({ ORCA_JOURNAL_RETENTION_ON_START: '0' })).toBe(false)
+  expect(journalRetentionOnStart({ ORCA_JOURNAL_RETENTION_ON_START: 'no' })).toBe(false)
+  expect(journalRetentionOnStart({})).toBe(false)
 })

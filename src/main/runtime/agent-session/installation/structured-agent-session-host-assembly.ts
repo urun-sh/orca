@@ -12,7 +12,10 @@ import {
 } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-provider-naming'
 import { setStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { scheduleNativeChatVisualsSweep } from '../../../native-chat/conversation-files/native-chat-visuals-sweep'
-import { scheduleJournalRetention } from '../../../native-chat/agent-session-journal/journal-retention'
+import {
+  journalRetentionOnStart,
+  scheduleJournalRetention
+} from '../../../native-chat/agent-session-journal/journal-retention'
 import {
   createJournalRetentionUploader,
   journalRetentionR2Config
@@ -195,6 +198,8 @@ export async function installOnJournal(
     setStructuredAgentSessionHost(host)
     stopRetention = scheduleJournalRetention({
       journalDatabase,
+      // Read once at install: the startup run repeats only through the 24 h guard, not per tick.
+      onStart: journalRetentionOnStart(),
       maintain: (operation) =>
         journalDatabase.serialize('journal-retention', (writer) => writer.maintain(operation)),
       stateDirectory: deps.stateDirectory,
