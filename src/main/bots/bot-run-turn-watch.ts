@@ -33,6 +33,8 @@ export type BotTurnEnd =
       error?: string
       /** Why the agent refused the prompt before any turn, such as a failed start. */
       refusal?: AgentJournalSubmission['rejection']
+      /** The turn answered another message too; the reply still posts as this run's result. */
+      answeredTogether?: true
     }
   | { unavailable: BotRunUnavailable }
 
@@ -115,7 +117,13 @@ async function readRunTurn(host: BotTurnHost, send: BotRunSend): Promise<BotTurn
     return null
   }
   if (shared && outcome === 'success') {
-    return unavailable('shared')
+    // Its prompt went into the turn with another message; the turn's reply still posts as this
+    // run's result, and the record says the turn was shared.
+    return {
+      outcome,
+      message: structuredAgentSessionTurnAssistantMessage(items, sent.itemId),
+      answeredTogether: true
+    }
   }
   return outcome
     ? {

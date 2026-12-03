@@ -38,7 +38,10 @@ import { runtimeBotRunNotStarted, showBotRunNotStarted } from './bot-run-not-sta
 import { isQuietBotResult } from '../../shared/bot-quiet-result'
 import { structuredAgentSessionRefusalLine } from '../../shared/agent-session/requests/structured-agent-session-turn-failure'
 import { tuiAgentDisplayName } from '../../shared/agent-launch/catalog/tui-agent-display-names'
-import { ANSWERED_TOGETHER_NOTICE } from '../../shared/automations/history/automation-run-answered-together'
+import {
+  ANSWERED_TOGETHER_NOTICE,
+  ANSWERED_TOGETHER_RESULT_NOTE
+} from '../../shared/automations/history/automation-run-answered-together'
 import * as resultNote from './bot-run-result-note'
 import { writeStructuredAgentSessionOrcaNote } from '../native-chat/agent-session-wire/structured-agent-session-orca-note'
 import { resultPlaceValue } from '../automations/bot-automation-place-refs'
@@ -175,7 +178,12 @@ export async function deliverBotRunResult(
     status: 'completed',
     outputSnapshot: message
       ? { format: 'plain_text', content: message, capturedAt: Date.now(), truncated: false }
-      : null
+      : null,
+    // The turn answered another message too; the record says so even though the result posts.
+    // A later posting failure overrides it with the reason to act on.
+    ...('answeredTogether' in ended && ended.answeredTogether
+      ? { error: ANSWERED_TOGETHER_RESULT_NOTE }
+      : {})
   }
   const { resultsTo } = target
   if (message && !isQuietBotResult(message) && missedItsThread(automation, result.run, resultsTo)) {
