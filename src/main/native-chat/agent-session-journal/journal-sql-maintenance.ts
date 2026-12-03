@@ -58,6 +58,18 @@ import type {
   JournalConnectorReplyFill,
   JournalConnectorReplyKey
 } from '../../../shared/agent-session/journal/journal-connector-reply'
+import {
+  readJournalRetentionForgotten,
+  readJournalRetentionState,
+  recordJournalRetentionAttempt,
+  recordJournalRetentionFailure
+} from './journal-retention-sql'
+import type {
+  JournalRetentionArchiveResult,
+  JournalRetentionFinishOperation,
+  JournalRetentionFinishResult,
+  JournalRetentionState
+} from './journal-retention-state'
 
 /** Operations the background pass runs a bounded page at a time. */
 export type JournalPagedMaintenanceKind =
@@ -110,6 +122,12 @@ export type JournalSqlMaintenance =
     }
   | { kind: 'connector-replies-release'; claimMessageId: string }
   | { kind: 'connector-replies-retry-hold'; rows: JournalConnectorReplyRetryRows }
+  | { kind: 'retention-state' }
+  | { kind: 'retention-attempt'; now: number }
+  | { kind: 'retention-archive' }
+  | { kind: 'retention-failed'; message: string }
+  | { kind: 'retention-forgotten'; after: string | null }
+  | ({ kind: 'retention-finish' } & JournalRetentionFinishOperation)
 
 export type JournalSqlProjectionState = JournalDomainImportState
 
@@ -125,6 +143,10 @@ export type JournalSqlMaintenanceResult =
   | boolean
   | string
   | null
+  | { kind: 'retention-state'; state: JournalRetentionState }
+  | { kind: 'retention-forgotten'; ids: readonly string[] }
+  | JournalRetentionArchiveResult
+  | JournalRetentionFinishResult
 
 export function applyJournalSqlMaintenance(
   db: Database.Database,
@@ -249,5 +271,23 @@ export function applyJournalSqlMaintenance(
       return null
     case 'stored-output-compaction':
       return compactJournalStoredOutputPage(db)
+    case 'retention-state':
+      return { kind: 'retention-state', state: readJournalRetentionState(db) }
+    case 'retention-attempt':
+      recordJournalRetentionAttempt(db, operation.now)
+      return { kind: 'retention-state', state: readJournalRetentionState(db) }
+    case 'retention-failed':
+      recordJournalRetentionFailure(db, operation.message)
+      return { kind: 'retention-state', state: readJournalRetentionState(db) }
+    case 'retention-forgotten':
+      return {
+        kind: 'retention-forgotten',
+        ids: readJournalRetentionForgotten(db, operation.after)
+      }
+    case 'retention-archive':
+    case 'retention-finish':
+      // The backup, the VACUUM and the TRUNCATE checkpoints need the connection outside this
+      // batch; the worker entry runs each retention step on its own drain.
+      throw new Error('journal retention steps run outside the writer batch')
   }
 }

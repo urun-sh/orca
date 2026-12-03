@@ -97,3 +97,4 @@
 1 src/shared/remote-runtime/control/remote-runtime-shared-control-app-heartbeat.ts
 1 src/shared/remote-runtime/remote-runtime-socket-liveness.ts
 1 src/shared/agent-hook-listener/presence/tmux-agent-hook-owner.ts
+1 src/main/native-chat/agent-session-journal/journal-retention.ts # why: the weekly retention schedule is cadence-as-feature; the persisted last-run gates the actual run and stop() clears both timers

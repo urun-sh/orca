@@ -12,6 +12,11 @@ import {
 } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-provider-naming'
 import { setStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { scheduleNativeChatVisualsSweep } from '../../../native-chat/conversation-files/native-chat-visuals-sweep'
+import { scheduleJournalRetention } from '../../../native-chat/agent-session-journal/journal-retention'
+import {
+  createJournalRetentionUploader,
+  journalRetentionR2Config
+} from '../../../native-chat/agent-session-journal/journal-retention-r2'
 import type { InstalledRuntime } from './structured-agent-session-runtime-teardown'
 import { AgentSessionRecoveryCapsule } from '../records/agent-session-recovery-capsule'
 import type { OpenedAgentSessionRecordStore } from '../records/agent-session-record-store-slot'
@@ -154,6 +159,7 @@ export async function installOnJournal(
   let stopVisualsSweep: (() => void) | undefined
   let stopCommands: (() => void) | undefined
   let detachCatalog: (() => void) | undefined
+  let stopRetention: (() => void) | undefined
   try {
     turnAttention = deps.createTurnAttention?.()
     if (turnAttention) {
@@ -187,6 +193,15 @@ export async function installOnJournal(
     detachCatalog = catalogOwner.attach({ store, host })
     void host.deps.modelCatalog?.prewarm()
     setStructuredAgentSessionHost(host)
+    stopRetention = scheduleJournalRetention({
+      journalDatabase,
+      maintain: (operation) =>
+        journalDatabase.serialize('journal-retention', (writer) => writer.maintain(operation)),
+      stateDirectory: deps.stateDirectory,
+      host,
+      logger: deps.logger,
+      uploader: createJournalRetentionUploader(journalRetentionR2Config())
+    })
     turnAttention?.start()
   } catch (error) {
     turnAttention?.stop()
@@ -194,6 +209,7 @@ export async function installOnJournal(
     detachCatalog?.()
     stopCommands?.()
     stopVisualsSweep?.()
+    stopRetention?.()
     await providerNaming.stop()
     throw error
   }
@@ -205,6 +221,7 @@ export async function installOnJournal(
     stopBackgroundWork: () => {
       turnAttention?.stop()
       stopTurnAttention?.()
+      stopRetention?.()
       const namingStopped = providerNaming.stop()
       detachCatalog?.()
       stopCommands?.()
