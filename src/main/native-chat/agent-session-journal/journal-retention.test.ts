@@ -391,3 +391,20 @@ it('treats only "1" and "true", in any case, as the on-start flag', () => {
   expect(journalRetentionOnStart({ ORCA_JOURNAL_RETENTION_ON_START: 'no' })).toBe(false)
   expect(journalRetentionOnStart({})).toBe(false)
 })
+
+it('a tick that is not due logs the skip with the gate inputs', async () => {
+  const directory = freshDirectory()
+  await seed(directory, [sessionId(1)], 10)
+  const uploader = stubUploader()
+  const deps = retentionDeps(directory, uploader, () => NOW)
+  const { journalDatabase, retention } = await openRetentionFixture(directory, deps)
+  // One due run first, so the gate has a success to compare against.
+  await retention.tick()
+  vi.mocked(deps.logger.warn).mockClear()
+  expect(await retention.tick()).toBeNull()
+  const line = vi.mocked(deps.logger.warn).mock.calls.at(-1)
+  expect(line?.[0]).toContain('skipped: not due')
+  expect(line?.[1]).toMatchObject({ scope: 'journal-retention', due: false, forced: false })
+  retention.stop()
+  await closeTestAgentSessionDatabase(directory)
+})
