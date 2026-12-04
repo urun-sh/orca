@@ -141,6 +141,9 @@ export async function runAutomationLaunch<Target extends RunTarget>(
         (completion) =>
           ctx.markDispatchResult({
             runId: run.id,
+            automationId: run.automationId,
+            scheduledFor: run.scheduledFor,
+            trigger: run.trigger,
             status: completion.status,
             ...launchRunTarget,
             precheckResult,
@@ -152,6 +155,9 @@ export async function runAutomationLaunch<Target extends RunTarget>(
         (error) =>
           ctx.markDispatchResult({
             runId: run.id,
+            automationId: run.automationId,
+            scheduledFor: run.scheduledFor,
+            trigger: run.trigger,
             status: 'dispatch_failed',
             ...launchRunTarget,
             error: describeDispatchError(error)

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isFinalAutomationRunStatus } from '../../../shared/automations/history/automation-run'
+import { findRunIndexForResult, recreateMissingAutomationRun } from './automation-run-recovery'
 import { normalizeSetupSkippedContent } from './automation-setup-skipped-content'
 import { invalidateLocalWorktreeMetadataPruneInputs } from '../../workspaces/catalog/local-worktree-metadata-prune-gate'
 import type { Automation } from '../../../shared/automations/automation-definition'
@@ -206,14 +207,23 @@ export function updateAutomationRun(
   operations: AutomationRunOperations,
   result: AutomationDispatchResult
 ): AutomationRun {
-  const index = (operations.state.automationRuns ?? []).findIndex(
-    (entry) => entry.id === result.runId
-  )
+  const runs = operations.state.automationRuns ?? []
+  const index = findRunIndexForResult(runs, result)
   if (index === -1) {
+    const { automationId, scheduledFor } = result
+    if (automationId !== undefined && scheduledFor !== undefined) {
+      return recreateMissingAutomationRun(
+        operations,
+        result,
+        automationId,
+        scheduledFor,
+        Date.now()
+      )
+    }
     throw new Error('Automation run not found.')
   }
   const now = Date.now()
-  const previous = operations.state.automationRuns[index]
+  const previous = runs[index]
   const { errorCode: _code, errorParams: _params, ...current } = previous
   const workspaceId = result.workspaceId ?? current.workspaceId
   const workspaceDisplayName = Object.hasOwn(result, 'workspaceDisplayName')
@@ -267,7 +277,7 @@ export function updateAutomationRun(
   }
   // Replace the array to invalidate identity-keyed list projections.
   operations.state.automationRuns = operations.state.automationRuns.map((run) =>
-    run.id === result.runId ? updated : run
+    run.id === previous.id ? updated : run
   )
   operations.recordAutomationRunsMutation?.(operations.state.automationRuns)
   if (!isFinalAutomationRunStatus(current.status) && isFinalAutomationRunStatus(updated.status)) {
