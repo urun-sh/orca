@@ -7,6 +7,7 @@ import type { AutomationRunTargetResult } from './ownership/run-target-resolutio
 import { missedBeyondGrace, recordMissedRun } from './dispatch/dispatch-refusal'
 import type { AutomationRunFailure } from '../../shared/automations/history/automation-run-failure-copy'
 import { onceClaimed } from '../../shared/automation-once'
+import { planAutomationCatchUp } from './automation-catch-up-slots'
 
 /** What a wait does beyond a run, whose run row is how its chat shows it ended: its expiry with no
  *  run, and its deletion after the run. */
@@ -46,32 +47,64 @@ export async function runScheduledOccurrence(
   automation: Automation,
   now: number
 ): Promise<void> {
-  const scheduledFor = ctx.store.getLatestAutomationOccurrence(automation, now)
-  if (scheduledFor === null) {
+  const latestDue = ctx.store.getLatestAutomationOccurrence(automation, now)
+  if (latestDue === null) {
     await ctx.runs.advanceNextRun(automation.id, now)
     return
   }
-  if (missedBeyondGrace({ automation, scheduledFor, now, wakeGateDelayMs: ctx.wakeGateDelayMs })) {
-    await recordMissedRun({ runs: ctx.runs, automation, scheduledFor })
-    await ctx.runs.advanceNextRun(automation.id, now)
-    return
-  }
-
-  // Fold recurring refusals before creating rows so they do not evict real run history.
-  const target = ctx.resolveTarget(automation)
-  const refusal = await ctx.describeRefusal(target)
-  // Once WSL owns the schedule, avoid churning skips on the retained local copy.
-  if (refusal?.errorCode === 'wslMoveOwnedByHost') {
-    await ctx.runs.advanceNextRun(automation.id, now)
-    return
-  }
-  if (refusal && (await ctx.runs.repeatSkip(automation.id, refusal.error, scheduledFor))) {
-    await ctx.runs.advanceNextRun(automation.id, now)
-    return
+  // A stall leaves nextRunAt behind; every slot since then is still owed one run.
+  const plan = planAutomationCatchUp({
+    firstDue: automation.nextRunAt,
+    latestDue,
+    existingRuns: ctx.store.listAutomationRuns(automation.id),
+    previousOccurrence: (atOrBefore) =>
+      ctx.store.getLatestAutomationOccurrence(automation, atOrBefore)
+  })
+  if (plan.dropped > 0 && plan.oldestDropped !== null) {
+    console.warn(
+      `[automations] dropped ${plan.dropped}${plan.truncated ? '+' : ''} missed slots for "${automation.name}" (${automation.id}); oldest dropped ${new Date(plan.oldestDropped).toISOString()}`
+    )
   }
 
-  const run = await ctx.runs.createRun(automation, scheduledFor)
-  ctx.launch(automation, run, target, () => ctx.runs.advanceNextRun(automation.id, now))
+  let target: AutomationRunTargetResult | null = null
+  let refusal: AutomationRunFailure | null = null
+  const due: AutomationRun[] = []
+  for (const scheduledFor of plan.slots) {
+    if (
+      missedBeyondGrace({ automation, scheduledFor, now, wakeGateDelayMs: ctx.wakeGateDelayMs })
+    ) {
+      await recordMissedRun({ runs: ctx.runs, automation, scheduledFor })
+      continue
+    }
+    if (target === null) {
+      target = ctx.resolveTarget(automation)
+      // Fold recurring refusals before creating rows so they do not evict real run history.
+      refusal = await ctx.describeRefusal(target)
+      // Once WSL owns the schedule, avoid churning skips on the retained local copy.
+      if (refusal?.errorCode === 'wslMoveOwnedByHost') {
+        break
+      }
+    }
+    if (refusal && (await ctx.runs.repeatSkip(automation.id, refusal.error, scheduledFor))) {
+      continue
+    }
+    due.push(await ctx.runs.createRun(automation, scheduledFor))
+  }
+
+  const resolvedTarget = target
+  if (resolvedTarget === null || due.length === 0) {
+    await ctx.runs.advanceNextRun(automation.id, now)
+    return
+  }
+  due.forEach((run, index) =>
+    ctx.launch(
+      automation,
+      run,
+      resolvedTarget,
+      // One advance covers the whole catch-up; the newest run carries it, as a lone run did before.
+      index === due.length - 1 ? () => ctx.runs.advanceNextRun(automation.id, now) : undefined
+    )
+  )
 }
 
 /**
