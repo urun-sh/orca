@@ -1,7 +1,7 @@
 import type { AutomationRun } from '../../shared/automations/history/automation-run'
 
 /** Missed slots one automation may catch up on in a single tick; newer work wins over older. */
-export const AUTOMATION_CATCH_UP_LIMIT = 10
+export const AUTOMATION_CATCH_UP_LIMIT = 3
 
 /** A pathological gap stops counting here; the reported drop is then a floor. */
 export const AUTOMATION_CATCH_UP_SCAN_LIMIT = 10_000
