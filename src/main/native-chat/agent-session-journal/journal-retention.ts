@@ -114,7 +114,16 @@ export class JournalRetention {
 
   /** One run at a time; a failing run logs one line, alerts, and leaves the rows alone. */
   async tick(): Promise<JournalRetentionRun | null> {
-    if (this.running || this.stopped || this.deps.journalDatabase.isClosed) {
+    if (this.running || this.stopped) {
+      return null
+    }
+    // A closed handle used to return null with nothing logged, which made a
+    // stopped runner indistinguishable from a healthy idle one from outside
+    // (item 2397: three reads to tell "never due" from "never ran").
+    if (this.deps.journalDatabase.isClosed) {
+      this.deps.logger.warn('chat journal retention skipped: journal database handle is closed', {
+        scope: 'journal-retention'
+      })
       return null
     }
     this.running = true
@@ -188,6 +197,14 @@ export class JournalRetention {
       await rm(forceMarker, { force: true })
     }
     if (!isRetentionDue(state.state, now) && !forced) {
+      this.deps.logger.warn('chat journal retention skipped: not due', {
+        scope: 'journal-retention',
+        lastAttemptAt: state.state.lastAttemptAt,
+        lastSuccessAt: state.state.lastSuccessAt,
+        now,
+        due: false,
+        forced
+      })
       return null
     }
     return await this.attemptRun(now)
