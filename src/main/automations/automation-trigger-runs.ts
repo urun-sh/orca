@@ -7,6 +7,8 @@ import type { AutomationRunTargetResult } from './ownership/run-target-resolutio
 import { missedBeyondGrace, recordMissedRun } from './dispatch/dispatch-refusal'
 import type { AutomationRunFailure } from '../../shared/automations/history/automation-run-failure-copy'
 import { onceClaimed } from '../../shared/automation-once'
+import { planAutomationCatchUp } from './automation-catch-up-slots'
+import type { AutomationCatchUpChains } from './automation-catch-up-chain'
 
 /** What a wait does beyond a run, whose run row is how its chat shows it ended: its expiry with no
  *  run, and its deletion after the run. */
@@ -39,6 +41,8 @@ export type AutomationTriggerRunContext = {
     afterCreate?: () => Promise<unknown>
   ): void
   once: AutomationOnceEffects | null
+  /** Catch-up chains in flight for an automation, shared across ticks. */
+  catchUp: AutomationCatchUpChains
 }
 
 export async function runScheduledOccurrence(
@@ -46,32 +50,109 @@ export async function runScheduledOccurrence(
   automation: Automation,
   now: number
 ): Promise<void> {
-  const scheduledFor = ctx.store.getLatestAutomationOccurrence(automation, now)
-  if (scheduledFor === null) {
+  // A chain already owns this automation; the next tick attaches instead of starting another.
+  if (ctx.catchUp.isActive(automation.id)) {
+    return
+  }
+  const latestDue = ctx.store.getLatestAutomationOccurrence(automation, now)
+  if (latestDue === null) {
     await ctx.runs.advanceNextRun(automation.id, now)
     return
   }
-  if (missedBeyondGrace({ automation, scheduledFor, now, wakeGateDelayMs: ctx.wakeGateDelayMs })) {
-    await recordMissedRun({ runs: ctx.runs, automation, scheduledFor })
+  // A stall leaves nextRunAt behind; every slot since then is still owed one run.
+  const plan = planAutomationCatchUp({
+    firstDue: automation.nextRunAt,
+    latestDue,
+    existingRuns: ctx.store.listAutomationRuns(automation.id),
+    previousOccurrence: (atOrBefore) =>
+      ctx.store.getLatestAutomationOccurrence(automation, atOrBefore)
+  })
+  if (plan.slots.length === 0) {
     await ctx.runs.advanceNextRun(automation.id, now)
     return
   }
 
-  // Fold recurring refusals before creating rows so they do not evict real run history.
   const target = ctx.resolveTarget(automation)
+  // Fold recurring refusals before creating rows so they do not evict real run history.
   const refusal = await ctx.describeRefusal(target)
   // Once WSL owns the schedule, avoid churning skips on the retained local copy.
   if (refusal?.errorCode === 'wslMoveOwnedByHost') {
     await ctx.runs.advanceNextRun(automation.id, now)
     return
   }
-  if (refusal && (await ctx.runs.repeatSkip(automation.id, refusal.error, scheduledFor))) {
-    await ctx.runs.advanceNextRun(automation.id, now)
+
+  if (plan.slots.length === 1) {
+    const scheduledFor = plan.slots[0]
+    const run = await dispatchScheduledSlot({
+      ctx,
+      automation,
+      scheduledFor,
+      now,
+      target,
+      refusal
+    })
+    if (run) {
+      ctx.launch(automation, run, target, () =>
+        ctx.runs.advanceNextRun(automation.id, scheduledFor)
+      )
+    }
     return
   }
 
-  const run = await ctx.runs.createRun(automation, scheduledFor)
-  ctx.launch(automation, run, target, () => ctx.runs.advanceNextRun(automation.id, now))
+  // Serial catch-up: only the first slot starts now; each completion starts the next.
+  await ctx.catchUp.start({
+    automation,
+    slots: plan.slots,
+    dropped: plan.dropped,
+    oldestDropped: plan.oldestDropped,
+    truncated: plan.truncated,
+    advanceThrough: latestDue,
+    now,
+    effects: {
+      launch: async (scheduledFor) => {
+        const run = await dispatchScheduledSlot({
+          ctx,
+          automation,
+          scheduledFor,
+          now: Date.now(),
+          target,
+          refusal
+        })
+        if (run) {
+          ctx.launch(automation, run, target, () =>
+            ctx.runs.advanceNextRun(automation.id, scheduledFor)
+          )
+        }
+        return run
+      },
+      advance: (through) => ctx.runs.advanceNextRun(automation.id, through)
+    }
+  })
+}
+
+/** Applies one slot's grace and refusal before a run row; a handled slot moves the schedule on. */
+async function dispatchScheduledSlot(input: {
+  ctx: AutomationTriggerRunContext
+  automation: Automation
+  scheduledFor: number
+  now: number
+  target: AutomationRunTargetResult
+  refusal: AutomationRunFailure | null
+}): Promise<AutomationRun | null> {
+  const { ctx, automation, scheduledFor, now } = input
+  if (missedBeyondGrace({ automation, scheduledFor, now, wakeGateDelayMs: ctx.wakeGateDelayMs })) {
+    await recordMissedRun({ runs: ctx.runs, automation, scheduledFor })
+    await ctx.runs.advanceNextRun(automation.id, scheduledFor)
+    return null
+  }
+  if (
+    input.refusal &&
+    (await ctx.runs.repeatSkip(automation.id, input.refusal.error, scheduledFor))
+  ) {
+    await ctx.runs.advanceNextRun(automation.id, scheduledFor)
+    return null
+  }
+  return ctx.runs.createRun(automation, scheduledFor)
 }
 
 /**

@@ -18,6 +18,17 @@ export async function runDueAutomations(input: {
     if (!input.isActive()) {
       break
     }
+    if (ctx.catchUp.isActive(automation.id)) {
+      // Attach to the chain: its next slot starts on the run's completion signal, not this tick.
+      try {
+        await (automation.enabled
+          ? ctx.catchUp.observe(automation.id, now)
+          : ctx.catchUp.abandon(automation.id))
+      } catch (error) {
+        console.error('[automations] catch-up chain tick failed:', automation.id, error)
+      }
+      continue
+    }
     if (automation.once && (await removeFinishedWait(ctx, automation.id))) {
       continue
     }

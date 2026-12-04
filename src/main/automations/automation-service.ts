@@ -47,6 +47,7 @@ import {
   type EventRunOptions
 } from './automation-trigger-runs'
 import { runDueAutomations } from './automation-due-runs'
+import { createAutomationCatchUpChains, type CatchUpChains } from './automation-catch-up-chain'
 
 const DEFAULT_TICK_MS = 60 * 1000
 
@@ -73,6 +74,7 @@ export class AutomationService {
   onTick: (() => void) | null = null
   private readonly publish: PublishAutomationsChanged | null
   private readonly runs: AutomationRunWriter
+  private readonly catchUp: CatchUpChains
   private readonly completionWatcher: AutomationRunCompletionWatcher | null
   /** Desktop automation traffic holds this lease to defer queued external probes. */
   externalProbePriority: (<T>(run: () => T) => T) | null = null
@@ -106,6 +108,7 @@ export class AutomationService {
     this.chatDispatcher = opts.chatDispatcher ?? null
     this.publish = opts.onAutomationsChanged ?? null
     this.runs = createAutomationRunWriter(store, this.publish)
+    this.catchUp = createAutomationCatchUpChains(store)
     this.completionWatcher = opts.terminalObserver
       ? new AutomationRunCompletionWatcher({
           observer: opts.terminalObserver,
@@ -143,6 +146,7 @@ export class AutomationService {
   stop(): void {
     this.stopped = true
     this.dispatchGeneration += 1
+    this.catchUp.dispose()
     this.completionWatcher?.dispose()
     clearInterval(this.timer ?? undefined)
     this.timer = null
@@ -200,13 +204,9 @@ export class AutomationService {
 
   async recordRefusedRun(automationId: string): Promise<void> {
     const automation = this.store.listAutomations().find((entry) => entry.id === automationId)
+    const { store, runs, allowRemoteHostScheduling } = this
     if (automation) {
-      await recordRefusedAutomationRun({
-        store: this.store,
-        runs: this.runs,
-        automation,
-        allowRemoteHostScheduling: this.allowRemoteHostScheduling
-      })
+      await recordRefusedAutomationRun({ store, runs, automation, allowRemoteHostScheduling })
     }
   }
 
@@ -226,17 +226,13 @@ export class AutomationService {
       return run
     }
     this.completionWatcher?.forget(run.id)
+    await this.catchUp.onRunSettled(run.automationId, run.id, run.status)
     // Duplicate completion effects must not recalculate usage with a later attribution window.
     if (run.usage) {
       return run
     }
-    return await writeAutomationRunUsage({
-      store: this.store,
-      runs: this.runs,
-      run,
-      claudeUsage: this.claudeUsage,
-      codexUsage: this.codexUsage
-    })
+    const { store, runs, claudeUsage, codexUsage } = this
+    return await writeAutomationRunUsage({ store, runs, run, claudeUsage, codexUsage })
   }
 
   private async evaluateDueRuns(): Promise<void> {
@@ -283,7 +279,8 @@ export class AutomationService {
         this.requestDispatch(automation, run, target, generation),
       launch: (automation, run, target, afterCreate) =>
         this.launchInLane(automation, run, target, generation, afterCreate),
-      once: this.once
+      once: this.once,
+      catchUp: this.catchUp
     }
   }
 
