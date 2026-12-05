@@ -119,10 +119,12 @@ export function structuredLaunchFailure(error: unknown): StructuredLaunchFailure
     ...(holds ? { owner: refusal.details?.owner ?? null } : {})
   }
   const message = error instanceof Error ? error.message : undefined
-  return failure.code === 'agent_session_operation_invalid' &&
-    failure.details?.reason === 'notSignedIn' &&
-    message &&
-    message !== failure.code
+  // These refusals carry the host's own count and cap; their code copy names neither.
+  const hostWording =
+    failure.code === 'agent_session_admission_capacity' ||
+    (failure.code === 'agent_session_operation_invalid' &&
+      failure.details?.reason === 'notSignedIn')
+  return hostWording && message && message !== failure.code
     ? { ...failure, causeText: message }
     : failure
 }
