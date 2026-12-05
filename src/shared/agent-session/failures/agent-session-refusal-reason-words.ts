@@ -177,8 +177,6 @@ const REASON_WORDS = {
   },
   agent_session_operation_expired: { operationExpired: codeWords('retry') },
   agent_session_operation_capacity: { operationCapacity: codeWords('updateOrca') },
-  // The host says the cap and count itself; closing a chat makes a retry possible.
-  agent_session_admission_capacity: { newChatAdmissionCap: codeWords('actFirst') },
   agent_session_operation_unknown: {
     outcomeUnknown: codeWords('checkChat'),
     resultLost: codeWords('checkChat'),

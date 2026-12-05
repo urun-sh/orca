@@ -20,7 +20,6 @@ export const AGENT_SESSION_RPC_ERROR_CODES = [
   'agent_session_claim_unavailable',
   'agent_session_ownership_unknown',
   'agent_session_checkpoint_stale',
-  'agent_session_admission_capacity',
   'agent_session_operation_invalid',
   'agent_session_operation_conflict',
   'agent_session_operation_expired',

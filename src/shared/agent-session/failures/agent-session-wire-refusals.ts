@@ -15,7 +15,6 @@ import {
 
 export const AGENT_SESSION_WIRE_REFUSAL_CODES = [
   'structured_agent_session_unsupported',
-  'agent_session_admission_capacity',
   'agent_session_checkpoint_stale',
   'agent_session_conflict',
   'agent_session_ownership_unknown',

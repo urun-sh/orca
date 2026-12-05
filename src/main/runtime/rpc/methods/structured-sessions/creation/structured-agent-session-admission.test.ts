@@ -1,57 +1,146 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_NEW_CHAT_ADMISSION_CAP,
   NEW_CHAT_ADMISSION_CAP_ENV,
-  admitNewChatStart,
+  NewChatAdmissionQueue,
   newChatAdmissionCap
 } from './structured-agent-session-admission'
 
-describe('admitNewChatStart', () => {
-  it('admits below the cap', () => {
-    expect(admitNewChatStart({ cap: 16, liveCount: 15 })).toEqual({ admitted: true })
+const POLL_MS = 100
+
+function hostAt(live: number, cap = 20) {
+  const host = { live, cap, log: vi.fn() }
+  const queue = new NewChatAdmissionQueue({
+    cap: () => host.cap,
+    liveCount: () => host.live,
+    log: host.log,
+    pollMs: POLL_MS
+  })
+  return { host, queue }
+}
+
+describe('NewChatAdmissionQueue', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
-  it('refuses at the cap and logs the cap and live count', () => {
-    const log = vi.fn()
-    const result = admitNewChatStart({ cap: 16, liveCount: 16, log })
+  it('admits below the cap at once', async () => {
+    const { host, queue } = hostAt(19)
 
-    expect(result.admitted).toBe(false)
-    if (result.admitted) {
-      return
-    }
-    expect(result.cap).toBe(16)
-    expect(result.liveCount).toBe(16)
-    expect(result.refusal.code).toBe('agent_session_admission_capacity')
-    expect(result.refusal.details?.reason).toBe('newChatAdmissionCap')
-    expect(result.refusal.createAttemptRefusedBeforeCommit).toBe(true)
-    expect(result.refusal.message).toContain('16 live agent sessions')
-    expect(result.refusal.message).toContain('cap of 16')
-    expect(log).toHaveBeenCalledTimes(1)
-    expect(log.mock.calls[0][0]).toContain('16 live agent sessions')
+    await expect(queue.run(async () => 'started')).resolves.toBe('started')
+    expect(host.log).not.toHaveBeenCalled()
   })
 
-  it('refuses above the cap without dropping the request silently', () => {
-    const log = vi.fn()
-    const result = admitNewChatStart({ cap: 4, liveCount: 5, log })
+  it('queues a start at the cap instead of refusing or launching it', async () => {
+    const { host, queue } = hostAt(20)
+    const launch = vi.fn(async () => 'started')
+    const settled = vi.fn()
 
-    expect(result.admitted).toBe(false)
-    expect(result.admitted ? null : result.refusal.message).toContain('5 live agent sessions')
-    expect(log).toHaveBeenCalledTimes(1)
+    void queue.run(launch).then(settled, settled)
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5)
+
+    expect(launch).not.toHaveBeenCalled()
+    expect(settled).not.toHaveBeenCalled()
+    expect(host.log).toHaveBeenCalledTimes(1)
+    expect(host.log.mock.calls[0][0]).toContain('20 live agent sessions at admission cap 20')
   })
 
-  it('treats cap 0 as unlimited', () => {
-    const log = vi.fn()
-    expect(admitNewChatStart({ cap: 0, liveCount: 999, log })).toEqual({ admitted: true })
-    expect(log).not.toHaveBeenCalled()
+  it('runs the 21st start once one of 20 live sessions frees its slot', async () => {
+    const { host, queue } = hostAt(20)
+    const launch = vi.fn(async () => 'started')
+
+    const started = queue.run(launch)
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3)
+    expect(launch).not.toHaveBeenCalled()
+
+    host.live = 19
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+
+    await expect(started).resolves.toBe('started')
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(host.log).toHaveBeenCalledTimes(2)
+    expect(host.log.mock.calls[1][0]).toMatch(/admitted after 4\d\dms: 19 live .* cap 20/)
+  })
+
+  it('admits waiters in arrival order', async () => {
+    const { host, queue } = hostAt(2, 2)
+    const order: string[] = []
+    const startOf = (name: string) => queue.run(async () => order.push(name))
+
+    const all = Promise.all([startOf('a'), startOf('b'), startOf('c')])
+    // A late arrival queues behind the earlier waiters even if a slot looks free.
+    host.live = 1
+    const late = startOf('late')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    await Promise.all([all, late])
+
+    expect(order).toEqual(['a', 'b', 'c', 'late'])
+  })
+
+  it('holds a slot for an admitted start until its launch returns', async () => {
+    const { queue } = hostAt(1, 2)
+    let finishFirst!: () => void
+    const first = queue.run(() => new Promise<void>((resolve) => (finishFirst = resolve)))
+    const second = vi.fn(async () => {})
+
+    void queue.run(second)
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3)
+    expect(second).not.toHaveBeenCalled()
+
+    finishFirst()
+    await first
+    await vi.advanceTimersByTimeAsync(0)
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a cancelled waiter without it ever taking a slot', async () => {
+    const { host, queue } = hostAt(2, 2)
+    const cancelled = new AbortController()
+    const cancelledLaunch = vi.fn(async () => {})
+    const nextLaunch = vi.fn(async () => {})
+
+    const waiting = queue.run(cancelledLaunch, cancelled.signal)
+    const next = queue.run(nextLaunch)
+    cancelled.abort()
+    await expect(waiting).rejects.toThrow()
+
+    host.live = 1
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    await next
+    expect(cancelledLaunch).not.toHaveBeenCalled()
+    expect(nextLaunch).toHaveBeenCalledTimes(1)
+
+    // A slot leaked by the cancelled waiter would make this start wait.
+    const after = vi.fn(async () => {})
+    await queue.run(after)
+    expect(after).toHaveBeenCalledTimes(1)
+  })
+
+  it('frees the slot of a start whose launch fails', async () => {
+    const { queue } = hostAt(1, 2)
+
+    await expect(queue.run(async () => Promise.reject(new Error('spawn failed')))).rejects.toThrow(
+      'spawn failed'
+    )
+    await expect(queue.run(async () => 'started')).resolves.toBe('started')
+  })
+
+  it('never waits when the cap is 0', async () => {
+    const { host, queue } = hostAt(999, 0)
+
+    await expect(queue.run(async () => 'started')).resolves.toBe('started')
+    expect(host.log).not.toHaveBeenCalled()
   })
 })
 
 describe('newChatAdmissionCap', () => {
-  it('defaults to the reaper cap when unset or blank', () => {
-    expect(newChatAdmissionCap({})).toBe(DEFAULT_NEW_CHAT_ADMISSION_CAP)
-    expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: '  ' })).toBe(
-      DEFAULT_NEW_CHAT_ADMISSION_CAP
-    )
+  it('defaults to 20 when unset or blank', () => {
+    expect(DEFAULT_NEW_CHAT_ADMISSION_CAP).toBe(20)
+    expect(newChatAdmissionCap({})).toBe(20)
+    expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: '  ' })).toBe(20)
   })
 
   it('reads a non-negative override', () => {
@@ -60,11 +149,8 @@ describe('newChatAdmissionCap', () => {
   })
 
   it('keeps the default for a malformed override', () => {
-    expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: 'many' })).toBe(
-      DEFAULT_NEW_CHAT_ADMISSION_CAP
-    )
-    expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: '-1' })).toBe(
-      DEFAULT_NEW_CHAT_ADMISSION_CAP
-    )
+    for (const junk of ['many', '-1', '2.5', '1e400']) {
+      expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: junk })).toBe(20)
+    }
   })
 })

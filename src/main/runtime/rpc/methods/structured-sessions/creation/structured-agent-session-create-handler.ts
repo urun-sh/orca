@@ -30,7 +30,7 @@ import {
   structuredAgentSessionClosedBeforeCreate,
   structuredAgentSessionClosedBeforeCreateRefusal
 } from './structured-agent-session-close-before-create'
-import { newChatAdmissionRefusal } from './structured-agent-session-admission'
+import { withNewChatAdmission } from './structured-agent-session-admission'
 
 /** Attach-shaped requests bypass workspace create-support; ask the execution host directly so client-supplied locations cannot forge support. */
 async function resolveClientSuppliedAttach(params: z.infer<typeof AttachParams>, ctx: RpcContext) {
@@ -73,22 +73,21 @@ export async function handleStructuredAgentSessionCreate(
       reason: 'requestMalformed'
     })
   }
-  // Attach-shaped creates continue an existing location; only an intent create starts a new chat.
-  if ('worktree' in params) {
-    const refusal = newChatAdmissionRefusal({ sessionId: params.envelope.sessionId })
-    if (refusal) {
-      return { ok: false, refusal }
+  const create = async () => {
+    if ('worktree' in params && params.forkFrom) {
+      await ensureHostInstalled(ctx, params.agent)
+      return requireHost(ctx, params.agent).serializeCreateIntent(
+        callerFor(ctx).callerKey,
+        params.envelope,
+        () => resolveAndCommitStructuredAgentSessionCreate(params, ctx, capture)
+      )
     }
+    return resolveAndCommitStructuredAgentSessionCreate(params, ctx, capture)
   }
-  if ('worktree' in params && params.forkFrom) {
-    await ensureHostInstalled(ctx, params.agent)
-    return requireHost(ctx, params.agent).serializeCreateIntent(
-      callerFor(ctx).callerKey,
-      params.envelope,
-      () => resolveAndCommitStructuredAgentSessionCreate(params, ctx, capture)
-    )
-  }
-  return resolveAndCommitStructuredAgentSessionCreate(params, ctx, capture)
+  // Attach-shaped creates continue an existing location; only an intent create starts a new chat.
+  return 'worktree' in params
+    ? withNewChatAdmission({ sessionId: params.envelope.sessionId, signals: [ctx.signal] }, create)
+    : create()
 }
 
 async function resolveAndCommitStructuredAgentSessionCreate(
