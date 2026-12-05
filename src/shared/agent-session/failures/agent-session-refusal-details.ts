@@ -141,7 +141,6 @@ export const AGENT_SESSION_REFUSAL_REASONS = {
   agent_session_operation_conflict: ['fingerprintMismatch', 'operationIdReused', 'handoffInFlight'],
   agent_session_operation_expired: ['operationExpired'],
   agent_session_operation_capacity: ['operationCapacity'],
-  agent_session_admission_capacity: ['newChatAdmissionCap'],
   agent_session_operation_unknown: [
     'outcomeUnknown',
     'resultLost',
@@ -224,7 +223,6 @@ type AgentSessionRefusalFactsByCode = {
   agent_session_operation_conflict: NoFacts
   agent_session_operation_expired: NoFacts
   agent_session_operation_capacity: NoFacts
-  agent_session_admission_capacity: NoFacts
   agent_session_journal_unreadable: NoFacts
   structured_agent_session_unsupported: {
     /** On `hostUnsupported`: the installed release is older than chats need. Older clients drop it. */

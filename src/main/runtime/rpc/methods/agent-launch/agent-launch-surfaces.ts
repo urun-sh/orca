@@ -16,6 +16,7 @@ import type { StructuredAgentSessionHost } from '../../../../native-chat/agent-s
 import type { RpcContext } from '../../core'
 import { STARTUP_CWD_FALLBACK_SENTENCE } from '../../../../../shared/shell/launch/startup-cwd-fallback'
 import { structuredCallerFor } from '../structured-sessions/creation/structured-agent-session-gate'
+import { withNewChatAdmission } from '../structured-sessions/creation/structured-agent-session-admission'
 import { createStructuredAgentSessionForWorktree } from '../structured-sessions/creation/structured-agent-session-create'
 import { supportedStructuredSeedOptions } from '../../../agent-session/installation/structured-agent-runtime-metadata'
 import { deliverTerminalAgentLaunchPrompt } from './agent-launch-terminal-prompt'
@@ -72,36 +73,40 @@ export function agentLaunchSurfaceFactory(
         (withoutPrompt === true &&
           context.clientCapabilities?.includes(AGENT_SESSION_CREATE_MESSAGE_RUNTIME_CAPABILITY) ===
             true)
-      const created = await createStructuredAgentSessionForWorktree({
-        runtime: context.runtime,
-        ensureHost: async () => {
-          await context.runtime.ensureStructuredAgentSessionHost()
-          return requireInstalledHost()
-        },
-        caller: operationCallerKey
-          ? { callerKey: operationCallerKey }
-          : structuredCallerFor(context),
-        envelope: {
-          sessionId,
-          clientOperationId:
-            attachOperationId ?? createStructuredAgentSessionOperationId(randomUUID),
-          expectedRuntimeFence: null,
-          // prepare supplies the host fingerprint; this id was host-minted, so no client create-intent conflict needs checking.
-          payloadFingerprint: ''
-        },
-        worktree: `id:${worktreeId}`,
-        agent,
-        newChatAdmission: context.newChatAdmissionExempt ? 'exempt' : 'new-chat',
-        ...(chatOptions?.model ? { optionsMode: 'replace-model-selection' as const } : {}),
-        ...(seeded ? { options: seeded } : {}),
-        ...(tabId ? { tabId } : {}),
-        ...(atRest ? { atRest: true as const } : {}),
-        ...(firstMessage ? { firstMessage } : {}),
-        ...(signal ? { signal } : {}),
-        activate:
-          !callerPresentsSurface &&
-          (presentation === undefined || (presentation === 'focused' && movesHostWindow))
-      })
+      const create = () =>
+        createStructuredAgentSessionForWorktree({
+          runtime: context.runtime,
+          ensureHost: async () => {
+            await context.runtime.ensureStructuredAgentSessionHost()
+            return requireInstalledHost()
+          },
+          caller: operationCallerKey
+            ? { callerKey: operationCallerKey }
+            : structuredCallerFor(context),
+          envelope: {
+            sessionId,
+            clientOperationId:
+              attachOperationId ?? createStructuredAgentSessionOperationId(randomUUID),
+            expectedRuntimeFence: null,
+            // prepare supplies the host fingerprint; this id was host-minted, so no client create-intent conflict needs checking.
+            payloadFingerprint: ''
+          },
+          worktree: `id:${worktreeId}`,
+          agent,
+          ...(chatOptions?.model ? { optionsMode: 'replace-model-selection' as const } : {}),
+          ...(seeded ? { options: seeded } : {}),
+          ...(tabId ? { tabId } : {}),
+          ...(atRest ? { atRest: true as const } : {}),
+          ...(firstMessage ? { firstMessage } : {}),
+          ...(signal ? { signal } : {}),
+          activate:
+            !callerPresentsSurface &&
+            (presentation === undefined || (presentation === 'focused' && movesHostWindow))
+        })
+      // Automations keep running above the cap; a user's new chat waits for a free slot.
+      const created = await (context.newChatAdmissionExempt
+        ? create()
+        : withNewChatAdmission({ sessionId, signals: [signal, context.signal] }, create))
       if (!created.ok) {
         // A caller-named session conflict must surface to that caller, never downgrade to terminal.
         if (requested && created.refusal.code === 'agent_session_conflict') {

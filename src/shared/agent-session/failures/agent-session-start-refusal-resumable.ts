@@ -7,7 +7,6 @@ export const START_REFUSAL_RESUMABLE: Record<AgentSessionWireRefusalCode, boolea
   agent_session_checkpoint_stale: true,
   agent_session_ownership_unknown: true,
   agent_session_operation_capacity: true,
-  agent_session_admission_capacity: true,
   structured_agent_session_unsupported: false,
   agent_session_operation_conflict: true,
   agent_session_operation_expired: true,
