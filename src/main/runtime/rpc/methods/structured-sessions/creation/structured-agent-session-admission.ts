@@ -139,7 +139,7 @@ const newChatAdmissionQueue = new NewChatAdmissionQueue({
 export function withNewChatAdmission<T>(
   args: {
     sessionId?: string
-    signals: readonly (AbortSignal | undefined)[]
+    signals?: readonly (AbortSignal | undefined)[]
     /** Set when the start never waits: a Home Chat, or the bot or its automation is tagged LTX. */
     exempt?: true
   },
@@ -151,7 +151,7 @@ export function withNewChatAdmission<T>(
   if (args.sessionId && getStructuredAgentSessionHost()?.deps.store.getConversation(args.sessionId)) {
     return start()
   }
-  const signals = args.signals.filter((signal): signal is AbortSignal => signal !== undefined)
+  const signals = (args.signals ?? []).filter((signal): signal is AbortSignal => signal !== undefined)
   const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
   return newChatAdmissionQueue.run(start, signal)
 }
