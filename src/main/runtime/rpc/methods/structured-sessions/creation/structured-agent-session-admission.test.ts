@@ -8,7 +8,7 @@ import {
 import { setStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { StructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host'
 import type { RpcContext } from '../../../core'
-import { agentLaunchSurfaceFactory } from '../agent-launch/agent-launch-surfaces'
+import { agentLaunchSurfaceFactory } from '../../agent-launch/agent-launch-surfaces'
 import { createStructuredAgentSessionForWorktree } from './structured-agent-session-create'
 import { startBotSession } from '../../../../../bots/bot-chat-session'
 import type { Bot } from '../../../../../shared/bot-types'
