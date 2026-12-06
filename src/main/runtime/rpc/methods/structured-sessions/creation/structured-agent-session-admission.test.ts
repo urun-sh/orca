@@ -223,6 +223,7 @@ describe('new chat admission call sites', () => {
     vi.useFakeTimers()
     live = 20
     installHost()
+    vi.mocked(createStructuredAgentSessionForWorktree).mockClear()
   })
 
   afterEach(() => {
@@ -258,7 +259,7 @@ describe('new chat admission call sites', () => {
   })
 
   it('starts the bot Home Chat without waiting', async () => {
-    await expect(startBotSession(runtime, bot(), { homeChat: true })).resolves.toBe(
+    await expect(startBotSession(runtime, bot(), { homeChat: true })).resolves.toEqual(
       expect.any(String)
     )
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
@@ -267,7 +268,7 @@ describe('new chat admission call sites', () => {
   it('starts an LTX-tagged bot chat without waiting', async () => {
     await expect(
       startBotSession(runtime, bot({ ltx: true }), { background: true })
-    ).resolves.toBe(expect.any(String))
+    ).resolves.toEqual(expect.any(String))
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
   })
 
@@ -329,7 +330,7 @@ describe('new chat admission call sites', () => {
     await expect(
       surface.createStructuredSession({ worktreeId: 'wt-open', agent: 'claude' })
     ).resolves.toMatchObject({ sessionId: 'admitted-session' })
-    await expect(startBotSession(runtime, bot(), { background: true })).resolves.toBe(
+    await expect(startBotSession(runtime, bot(), { background: true })).resolves.toEqual(
       expect.any(String)
     )
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(2)
