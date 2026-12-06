@@ -36,7 +36,6 @@ import { resolveCurrentWorktreeSelector } from '../workspace-selection/workspace
 import { getExplicitTarget } from './automation-target-flags'
 import {
   getEnabledFlag,
-  getLtxFlag,
   getOptionalProviderFlag,
   getPrecheckFlag,
   getProviderFlag,
@@ -44,6 +43,7 @@ import {
   getSourceContextFlag,
   getWorkspaceModeFlag
 } from './automation-handler-flags'
+import { getLtxFlag } from './automation-ltx-flag'
 import { getExtraAgentArgsFlag } from './automation-extra-agent-args-flag'
 import { assertAutomationFieldsSupported } from './automation-host-support'
 import { assertAutomationSetupMode, getAutomationSetupFlag } from './automation-setup-flag'

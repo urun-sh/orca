@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getLtxFlag } from './automation-handler-flags'
+import { getLtxFlag } from './automation-ltx-flag'
 
 describe('automations --ltx', () => {
   it('maps --ltx and --no-ltx and leaves absent flags untouched', () => {
