@@ -38,6 +38,8 @@ export type BotAutomationSessions = {
       beforeFirstMessage?: () => void | Promise<void>
       /** Asked synchronously right before delivery can start; false withdraws the message. */
       beforeDelivery?: () => boolean
+      /** The automation is tagged LTX: its run's conversation never waits at the admission cap. */
+      newChatAdmissionExempt?: true
       /** Recorded before the conversation starts. */
       actsFor: BotConversationActsFor
     }
@@ -215,6 +217,7 @@ export function createBotAutomationDispatcher(
                   text,
                   title: run.title,
                   run: fields,
+                  ...(automation.ltx === true ? { newChatAdmissionExempt: true } : {}),
                   actsFor: {
                     // Its owner: the event is content, whoever made the automation.
                     actsFor: [...OWNER_ACTS_FOR],

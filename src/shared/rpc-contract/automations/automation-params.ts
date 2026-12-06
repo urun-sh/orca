@@ -278,6 +278,8 @@ export const AutomationCreate = z
     baseBranch: OptionalPlainString,
     setupDecision: SetupDecision,
     setupTrustHash: z.string().max(128).optional(),
+    /** Tagged LTX: its chat runs never wait at the new-chat admission cap. */
+    ltx: OptionalBoolean,
     reuseSession: OptionalBoolean,
     timezone: OptionalString,
     timezoneExplicit: OptionalBoolean,
@@ -315,6 +317,8 @@ export const AutomationUpdateFields = z
     baseBranch: OptionalNullablePlainString,
     setupDecision: SetupDecision,
     setupTrustHash: z.string().max(128).optional(),
+    /** Tagged LTX: its chat runs never wait at the new-chat admission cap. */
+    ltx: OptionalBoolean,
     reuseSession: OptionalBoolean,
     timezone: OptionalString,
     timezoneExplicit: OptionalBoolean,

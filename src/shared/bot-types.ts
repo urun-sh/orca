@@ -275,6 +275,8 @@ export const BotSchema = z.object({
   sharedFrom: BotSharedFromSchema.optional().catch(undefined),
   /** The built-in template it was made from. */
   templateId: z.string().max(64).optional().catch(undefined),
+  /** Tagged LTX: its chats never wait at the new-chat admission cap. Older bots omit it. */
+  ltx: z.boolean().optional().catch(undefined),
   createdAt: z.number(),
   updatedAt: z.number()
 })

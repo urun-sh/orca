@@ -140,6 +140,8 @@ export const BotUpdate = z.object({
       avatarOutfit: BotStoredOutfitSchema.nullable().optional(),
       paused: z.boolean().optional(),
       sidebarOrder: z.number().int().nonnegative().optional(),
+      /** Tagged LTX: its chats never wait at the new-chat admission cap. */
+      ltx: z.boolean().optional(),
       /** null clears the override. */
       permissionMode: z.enum(AGENT_CHAT_PERMISSION_MODES).nullable().optional(),
       /** null clears it; a new agent without one clears it too, since it belongs to the old agent. */

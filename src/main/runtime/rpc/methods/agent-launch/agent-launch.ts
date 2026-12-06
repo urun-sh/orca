@@ -58,7 +58,7 @@ import {
 
 type HostLaunchContext = RpcContext & {
   agentLaunchPolicy?: { onSurfacePublished?: (surface: AgentLaunchResult) => void }
-  /** Automations and other background launches keep running above the new-chat cap. */
+  /** A launch that never waits at the new-chat cap: an automation tagged LTX. */
   newChatAdmissionExempt?: true
 }
 

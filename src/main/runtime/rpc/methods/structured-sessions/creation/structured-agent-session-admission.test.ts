@@ -5,6 +5,21 @@ import {
   NewChatAdmissionQueue,
   newChatAdmissionCap
 } from './structured-agent-session-admission'
+import { setStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import type { StructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host'
+import type { RpcContext } from '../../../core'
+import { agentLaunchSurfaceFactory } from '../agent-launch/agent-launch-surfaces'
+import { createStructuredAgentSessionForWorktree } from './structured-agent-session-create'
+import { startBotSession } from '../../../../../bots/bot-chat-session'
+import type { Bot } from '../../../../../shared/bot-types'
+import type { AgentSessionAttachResult, AgentSessionMutationResult } from '../../../../../shared/agent-session/agent-session-wire'
+
+vi.mock('./structured-agent-session-create', () => ({
+  createStructuredAgentSessionForWorktree: vi.fn(async () => ({
+    ok: true,
+    value: { sessionId: 'admitted-session', fence: 1 }
+  }))
+}))
 
 const POLL_MS = 100
 
@@ -152,5 +167,171 @@ describe('newChatAdmissionCap', () => {
     for (const junk of ['many', '-1', '2.5', '1e400']) {
       expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: junk })).toBe(20)
     }
+  })
+})
+
+/** The singleton queue every start shares, over a fake host registry; the create is mocked. */
+describe('new chat admission call sites', () => {
+  /** The host's live chat count, the same population the queue reads through the registry. */
+  let live: number
+  const ADMISSION_POLL_MS = 500
+
+  const installHost = (): void =>
+    setStructuredAgentSessionHost({
+      deps: { store: { getConversation: () => undefined } },
+      chatSessionCount: () => live,
+      setSessionTabVisibility: vi.fn(async () => {})
+    } as unknown as StructuredAgentSessionHost)
+
+  const runtime = {
+    requireStore: () => ({ getSettings: () => ({}) }),
+    ensureStructuredAgentSessionHost: async () => {}
+  } as unknown as Parameters<typeof startBotSession>[0]
+
+  const bot = (fields: Partial<Bot> = {}): Bot =>
+    ({ id: 'bot-1', name: 'Bot', agent: 'claude', folderWorkspaceId: 'ws-bot', ...fields }) as Bot
+
+  /** Like a launch's context; `exempt` marks a launch that never waits (tagged LTX). */
+  const launchContext = (exempt?: true) =>
+    ({
+      runtime: {},
+      clientCapabilities: [],
+      ...(exempt ? { newChatAdmissionExempt: exempt } : {})
+    }) as unknown as RpcContext & { newChatAdmissionExempt?: true }
+
+  const admitted = (): AgentSessionMutationResult<AgentSessionAttachResult> => ({
+    ok: true,
+    value: {
+      sessionId: 'admitted-session',
+      fence: 1,
+      page: {
+        sessionId: 'admitted-session',
+        epoch: '1',
+        direction: 'tail',
+        items: [],
+        removedItemIds: [],
+        submissions: [],
+        window: { oldest: null, newest: null, nextCursor: { epoch: '1', sequence: 0 } },
+        hasOlder: false,
+        hasNewer: false
+      },
+      unconfirmedClientMessageIds: []
+    }
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    live = 20
+    installHost()
+  })
+
+  afterEach(() => {
+    setStructuredAgentSessionHost(null)
+    delete process.env[NEW_CHAT_ADMISSION_CAP_ENV]
+    vi.mocked(createStructuredAgentSessionForWorktree).mockImplementation(async () => admitted())
+    vi.useRealTimers()
+  })
+
+  it('queues an automation chat launch at the cap and starts it when a slot frees', async () => {
+    const surface = agentLaunchSurfaceFactory(launchContext())
+    const launched = surface.createStructuredSession({ worktreeId: 'wt-run', agent: 'claude' })
+
+    await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS * 2)
+    expect(createStructuredAgentSessionForWorktree).not.toHaveBeenCalled()
+
+    live = 19
+    await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
+    await expect(launched).resolves.toMatchObject({ sessionId: 'admitted-session' })
+    expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('queues a bot background chat at the cap and starts it when a slot frees', async () => {
+    const started = startBotSession(runtime, bot(), { background: true })
+
+    await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS * 2)
+    expect(createStructuredAgentSessionForWorktree).not.toHaveBeenCalled()
+
+    live = 19
+    await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
+    await expect(started).resolves.toBe(expect.any(String))
+    expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts the bot Home Chat without waiting', async () => {
+    await expect(startBotSession(runtime, bot(), { homeChat: true })).resolves.toBe(
+      expect.any(String)
+    )
+    expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts an LTX-tagged bot chat without waiting', async () => {
+    await expect(
+      startBotSession(runtime, bot({ ltx: true }), { background: true })
+    ).resolves.toBe(expect.any(String))
+    expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts an LTX-tagged launch without waiting', async () => {
+    const surface = agentLaunchSurfaceFactory(launchContext(true))
+    await expect(
+      surface.createStructuredSession({ worktreeId: 'wt-ltx', agent: 'claude' })
+    ).resolves.toMatchObject({ sessionId: 'admitted-session' })
+    expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('admits queued starts in arrival order across kinds', async () => {
+    const order: string[] = []
+    vi.mocked(createStructuredAgentSessionForWorktree).mockImplementation(async (args) => {
+      order.push(args.worktree)
+      return admitted()
+    })
+    const surface = agentLaunchSurfaceFactory(launchContext())
+    const user = surface.createStructuredSession({ worktreeId: 'wt-user', agent: 'claude' })
+    const automation = surface.createStructuredSession({
+      worktreeId: 'wt-automation',
+      agent: 'claude'
+    })
+    const botChat = startBotSession(runtime, bot(), { background: true })
+
+    await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
+    expect(order).toEqual([])
+
+    live = 19
+    await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
+    await Promise.all([user, automation, botChat])
+    expect(order).toEqual(['id:wt-user', 'id:wt-automation', 'id:folder:ws-bot'])
+  })
+
+  it('drops a launch aborted while queued without it ever taking a slot', async () => {
+    const abort = new AbortController()
+    const surface = agentLaunchSurfaceFactory(launchContext())
+    const queued = surface.createStructuredSession({
+      worktreeId: 'wt-cancelled',
+      agent: 'claude',
+      signal: abort.signal
+    })
+    const next = surface.createStructuredSession({ worktreeId: 'wt-next', agent: 'claude' })
+    abort.abort()
+    await expect(queued).rejects.toThrow()
+    expect(createStructuredAgentSessionForWorktree).not.toHaveBeenCalled()
+
+    // A slot the cancelled waiter leaked would keep `next` waiting here.
+    live = 19
+    await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
+    await expect(next).resolves.toMatchObject({ sessionId: 'admitted-session' })
+    expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('never waits when the cap is 0', async () => {
+    process.env[NEW_CHAT_ADMISSION_CAP_ENV] = '0'
+    live = 999
+    const surface = agentLaunchSurfaceFactory(launchContext())
+    await expect(
+      surface.createStructuredSession({ worktreeId: 'wt-open', agent: 'claude' })
+    ).resolves.toMatchObject({ sessionId: 'admitted-session' })
+    await expect(startBotSession(runtime, bot(), { background: true })).resolves.toBe(
+      expect.any(String)
+    )
+    expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(2)
   })
 })

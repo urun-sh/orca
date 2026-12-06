@@ -103,10 +103,16 @@ export function agentLaunchSurfaceFactory(
             !callerPresentsSurface &&
             (presentation === undefined || (presentation === 'focused' && movesHostWindow))
         })
-      // Automations keep running above the cap; a user's new chat waits for a free slot.
-      const created = await (context.newChatAdmissionExempt
-        ? create()
-        : withNewChatAdmission({ sessionId, signals: [signal, context.signal] }, create))
+      // Automation runs queue here with user chats; only a launch exempt from the cap (the bot's
+      // Home Chat, or a bot or automation tagged LTX) skips the wait.
+      const created = await withNewChatAdmission(
+        {
+          sessionId,
+          signals: [signal, context.signal],
+          ...(context.newChatAdmissionExempt ? { exempt: true } : {})
+        },
+        create
+      )
       if (!created.ok) {
         // A caller-named session conflict must surface to that caller, never downgrade to terminal.
         if (requested && created.refusal.code === 'agent_session_conflict') {

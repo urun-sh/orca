@@ -26,6 +26,7 @@ import {
 import { mintAgentSessionOperationId } from '../runtime/orchestration/mailbox/structured-pointer/structured-pointer-operation-id'
 import { createStructuredAgentSessionForWorktree } from '../runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create'
 import { createBackgroundStructuredAgentSession } from '../runtime/rpc/methods/structured-agent-session-create-background'
+import { withNewChatAdmission } from '../runtime/rpc/methods/structured-sessions/creation/structured-agent-session-admission'
 import { runKeyedSerializedOperation } from '../../shared/concurrency/keyed-serialized-operations'
 import {
   closeStructuredAgentSessionChild,
@@ -267,6 +268,10 @@ export async function startBotSession(
     sessionId?: string
     message?: { text: string; clientMessageId: string; run?: BotRunFields }
     background?: true
+    /** The bot's Home Chat: it never waits at the new-chat admission cap. */
+    homeChat?: true
+    /** Its chat never waits besides the Home Chat: a bot or the automation driving it tagged LTX. */
+    newChatAdmissionExempt?: true
     /** Whom the conversation acts for, recorded before it starts; unrecorded, its first message says. */
     actsFor?: BotConversationActsFor
   } & Pick<StructuredAgentSessionCreateOptions, 'beforeFirstMessage' | 'beforeDelivery'> = {}
@@ -294,10 +299,10 @@ export async function startBotSession(
     ...(permissionMode ? { [AGENT_CHAT_PERMISSION_MODE_OPTION_ID]: permissionMode } : {})
   }
   const host = () => requireStructuredHost(runtime)
-  const create = input.background
-    ? createBackgroundStructuredAgentSession
-    : createStructuredAgentSessionForWorktree
-  const created = await create({
+  // A Home Chat never waits at the admission cap; neither does a chat tagged LTX (its bot, or the
+  // automation driving it, is tagged LTX). Every other bot chat queues with the host's new chats.
+  const exempt = input.homeChat === true || input.newChatAdmissionExempt === true || bot.ltx === true
+  const createArgs = {
     runtime,
     ensureHost: host,
     caller: { callerKey: `bot:${bot.id}` },
@@ -327,7 +332,17 @@ export async function startBotSession(
     beforeDelivery: input.beforeDelivery,
     atRest: true,
     activate: false
-  })
+  }
+  const created = await (input.background
+    ? createBackgroundStructuredAgentSession({
+        ...createArgs,
+        ...(exempt ? { newChatAdmissionExempt: true } : {})
+      })
+    : exempt
+      ? createStructuredAgentSessionForWorktree(createArgs)
+      : withNewChatAdmission({ sessionId, signals: [] }, () =>
+          createStructuredAgentSessionForWorktree(createArgs)
+        ))
   // An at-rest chat whose tab was unconfirmed still exists, and showing it publishes the tab again;
   // a first message would stay undelivered, so that start fails.
   if (!created.ok && (input.message || !(await host()).deps.store.getConversation(sessionId))) {
@@ -355,7 +370,11 @@ export function runtimeBotChats(runtime: OrcaRuntimeService) {
     bots: runtime.bots,
     host: () => requireStructuredHost(runtime),
     createChat: async (bot, sessionId) => {
-      await startBotSession(runtime, bot, { sessionId, actsFor: { actsFor: [...OWNER_ACTS_FOR] } })
+      await startBotSession(runtime, bot, {
+        sessionId,
+        homeChat: true,
+        actsFor: { actsFor: [...OWNER_ACTS_FOR] }
+      })
     },
     showTab: (bot, sessionId) => showBotSessionTab(runtime, bot, sessionId),
     closeChat: (sessionId) => closeReplacedBotChat(runtime, sessionId),
