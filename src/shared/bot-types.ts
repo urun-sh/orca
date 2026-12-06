@@ -286,7 +286,6 @@ export type BotMember = z.infer<typeof BotMemberSchema>
 export type BotNotifications = z.infer<typeof BotNotificationsSchema>
 export type BotSlackApp = z.infer<typeof BotSlackAppSchema>
 export type BotLinear = z.infer<typeof BotLinearSchema>
-export type BotGitHub = z.infer<typeof BotGitHubSchema>
 export type Bot = z.infer<typeof BotSchema>
 export type BotSlackLink = z.infer<typeof BotSlackLinkSchema>
 export type BotLinearLink = z.infer<typeof BotLinearLinkSchema>

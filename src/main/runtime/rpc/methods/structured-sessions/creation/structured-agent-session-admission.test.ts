@@ -137,9 +137,11 @@ describe('NewChatAdmissionQueue', () => {
   it('frees the slot of a start whose launch fails', async () => {
     const { queue } = hostAt(1, 2)
 
-    await expect(queue.run(async () => Promise.reject(new Error('spawn failed')))).rejects.toThrow(
-      'spawn failed'
-    )
+    await expect(
+      queue.run(async () => {
+        throw new Error('spawn failed')
+      })
+    ).rejects.toThrow('spawn failed')
     await expect(queue.run(async () => 'started')).resolves.toBe('started')
   })
 
