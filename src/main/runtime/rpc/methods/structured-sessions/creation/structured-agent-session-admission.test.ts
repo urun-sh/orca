@@ -157,10 +157,10 @@ describe('NewChatAdmissionQueue', () => {
 })
 
 describe('newChatAdmissionCap', () => {
-  it('defaults to 20 when unset or blank', () => {
-    expect(DEFAULT_NEW_CHAT_ADMISSION_CAP).toBe(20)
-    expect(newChatAdmissionCap({})).toBe(20)
-    expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: '  ' })).toBe(20)
+  it('defaults to 40 when unset or blank', () => {
+    expect(DEFAULT_NEW_CHAT_ADMISSION_CAP).toBe(40)
+    expect(newChatAdmissionCap({})).toBe(40)
+    expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: '  ' })).toBe(40)
   })
 
   it('reads a non-negative override', () => {
@@ -170,7 +170,7 @@ describe('newChatAdmissionCap', () => {
 
   it('keeps the default for a malformed override', () => {
     for (const junk of ['many', '-1', '2.5', '1e400']) {
-      expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: junk })).toBe(20)
+      expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: junk })).toBe(40)
     }
   })
 })
@@ -226,7 +226,7 @@ describe('new chat admission call sites', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
-    live = 20
+    live = 40
     installHost()
     vi.mocked(createStructuredAgentSessionForWorktree).mockClear()
   })
@@ -245,7 +245,7 @@ describe('new chat admission call sites', () => {
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS * 2)
     expect(createStructuredAgentSessionForWorktree).not.toHaveBeenCalled()
 
-    live = 19
+    live = 39
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
     await expect(launched).resolves.toMatchObject({ sessionId: 'admitted-session' })
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
@@ -257,7 +257,7 @@ describe('new chat admission call sites', () => {
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS * 2)
     expect(createStructuredAgentSessionForWorktree).not.toHaveBeenCalled()
 
-    live = 19
+    live = 39
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
     await expect(started).resolves.toEqual(expect.any(String))
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
@@ -302,7 +302,7 @@ describe('new chat admission call sites', () => {
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
     expect(order).toEqual([])
 
-    live = 19
+    live = 39
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
     await Promise.all([user, automation, botChat])
     expect(order).toEqual(['id:wt-user', 'id:wt-automation', 'id:folder:ws-bot'])
@@ -322,7 +322,7 @@ describe('new chat admission call sites', () => {
     expect(createStructuredAgentSessionForWorktree).not.toHaveBeenCalled()
 
     // A slot the cancelled waiter leaked would keep `next` waiting here.
-    live = 19
+    live = 39
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
     await expect(next).resolves.toMatchObject({ sessionId: 'admitted-session' })
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
