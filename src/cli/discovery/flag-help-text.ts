@@ -131,6 +131,8 @@ export const FLAG_HELP_TEXT: Record<string, string> = {
   'reuse-session':
     '--reuse-session        Reuse the previous live session for existing-workspace runs',
   'fresh-session': '--fresh-session        Disable session reuse for future runs',
+  ltx: '--ltx                 Tag the automation LTX: its chat runs never wait at the admission cap',
+  'no-ltx': '--no-ltx              Remove the LTX tag',
   'extra-agent-args':
     '--extra-agent-args=<args> Extra agent arguments for fresh runs; empty clears',
   'workspace-mode': '--workspace-mode <mode> existing or new-per-run',
