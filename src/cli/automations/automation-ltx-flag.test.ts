@@ -9,10 +9,17 @@ describe('automations --ltx', () => {
   })
 
   it('refuses both flags together and a value on either', () => {
-    expect(() => getLtxFlag(new Map([['ltx', true], ['no-ltx', true]]))).toThrow(
-      'Use either --ltx or --no-ltx, not both.'
-    )
+    expect(() =>
+      getLtxFlag(
+        new Map([
+          ['ltx', true],
+          ['no-ltx', true]
+        ])
+      )
+    ).toThrow('Use either --ltx or --no-ltx, not both.')
     expect(() => getLtxFlag(new Map([['ltx', 'yes']]))).toThrow('--ltx does not take a value')
-    expect(() => getLtxFlag(new Map([['no-ltx', 'true']]))).toThrow('--no-ltx does not take a value')
+    expect(() => getLtxFlag(new Map([['no-ltx', 'true']]))).toThrow(
+      '--no-ltx does not take a value'
+    )
   })
 })
