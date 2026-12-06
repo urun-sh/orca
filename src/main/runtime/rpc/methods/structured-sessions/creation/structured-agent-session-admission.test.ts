@@ -254,7 +254,7 @@ describe('new chat admission call sites', () => {
 
     live = 19
     await vi.advanceTimersByTimeAsync(ADMISSION_POLL_MS)
-    await expect(started).resolves.toBe(expect.any(String))
+    await expect(started).resolves.toEqual(expect.any(String))
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(1)
   })
 
