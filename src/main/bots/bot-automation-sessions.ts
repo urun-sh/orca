@@ -35,6 +35,8 @@ export type BotAutomationSessionDependencies = {
     gates?: {
       beforeFirstMessage?: () => void | Promise<void>
       beforeDelivery?: () => boolean
+      /** The automation is tagged LTX: the conversation never waits at the admission cap. */
+      newChatAdmissionExempt?: true
     }
   ) => Promise<string>
   nameSession: (sessionId: string, name: string) => Promise<void>
@@ -83,7 +85,16 @@ export function botAutomationSessions(
   return {
     startConversation: async (
       bot,
-      { text, title, sessionId: named, run, actsFor, beforeFirstMessage, beforeDelivery }
+      {
+        text,
+        title,
+        sessionId: named,
+        run,
+        actsFor,
+        beforeFirstMessage,
+        beforeDelivery,
+        newChatAdmissionExempt
+      }
     ) => {
       const clientMessageId = run?.messageId ?? randomUUID()
       const sessionId = await deps.startSession(
@@ -91,7 +102,9 @@ export function botAutomationSessions(
         { text, clientMessageId, ...(run ? { run } : {}) },
         actsFor,
         named,
-        ...(beforeFirstMessage || beforeDelivery ? [{ beforeFirstMessage, beforeDelivery }] : [])
+        ...(beforeFirstMessage || beforeDelivery || newChatAdmissionExempt
+          ? [{ beforeFirstMessage, beforeDelivery, newChatAdmissionExempt }]
+          : [])
       )
       // The prompt is already in: a failed rename must not disown the run's session.
       await deps.nameSession(sessionId, title).catch((error: unknown) => {

@@ -134,15 +134,29 @@ const newChatAdmissionQueue = new NewChatAdmissionQueue({
 })
 
 /** Starts a new chat once the host has a free slot. A create that replays or retries an existing
- *  chat is never a new admission, so it runs at once. */
+ *  chat is never a new admission, so it runs at once, and so does a start exempt from the cap: the
+ *  bot's own Home Chat, or a chat whose bot or automation is tagged LTX. */
 export function withNewChatAdmission<T>(
-  args: { sessionId?: string; signals: readonly (AbortSignal | undefined)[] },
+  args: {
+    sessionId?: string
+    signals?: readonly (AbortSignal | undefined)[]
+    /** Set when the start never waits: a Home Chat, or the bot or its automation is tagged LTX. */
+    exempt?: true
+  },
   start: () => Promise<T>
 ): Promise<T> {
-  if (args.sessionId && getStructuredAgentSessionHost()?.deps.store.getConversation(args.sessionId)) {
+  if (args.exempt) {
     return start()
   }
-  const signals = args.signals.filter((signal): signal is AbortSignal => signal !== undefined)
+  if (
+    args.sessionId &&
+    getStructuredAgentSessionHost()?.deps.store.getConversation(args.sessionId)
+  ) {
+    return start()
+  }
+  const signals = (args.signals ?? []).filter(
+    (signal): signal is AbortSignal => signal !== undefined
+  )
   const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
   return newChatAdmissionQueue.run(start, signal)
 }

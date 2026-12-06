@@ -85,6 +85,8 @@ export type Automation = {
   setupDecision?: SetupDecision
   /** Hash of the setup content approved with `run`; a run whose branch content differs skips setup. Older automations omit it. */
   setupTrustHash?: string
+  /** Tagged LTX: its chat runs never wait at the new-chat admission cap. Older automations omit it. */
+  ltx?: boolean
   reuseSession: boolean
   timezone: string
   /**
@@ -127,6 +129,8 @@ export type AutomationCreateInput = {
   baseBranch?: string | null
   setupDecision?: SetupDecision
   setupTrustHash?: string
+  /** Tagged LTX: its chat runs never wait at the new-chat admission cap. */
+  ltx?: boolean
   reuseSession?: boolean
   timezone: string
   timezoneExplicit?: boolean

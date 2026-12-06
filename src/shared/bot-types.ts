@@ -275,6 +275,8 @@ export const BotSchema = z.object({
   sharedFrom: BotSharedFromSchema.optional().catch(undefined),
   /** The built-in template it was made from. */
   templateId: z.string().max(64).optional().catch(undefined),
+  /** Tagged LTX: its chats never wait at the new-chat admission cap. Older bots omit it. */
+  ltx: z.boolean().optional().catch(undefined),
   createdAt: z.number(),
   updatedAt: z.number()
 })
@@ -284,7 +286,6 @@ export type BotMember = z.infer<typeof BotMemberSchema>
 export type BotNotifications = z.infer<typeof BotNotificationsSchema>
 export type BotSlackApp = z.infer<typeof BotSlackAppSchema>
 export type BotLinear = z.infer<typeof BotLinearSchema>
-export type BotGitHub = z.infer<typeof BotGitHubSchema>
 export type Bot = z.infer<typeof BotSchema>
 export type BotSlackLink = z.infer<typeof BotSlackLinkSchema>
 export type BotLinearLink = z.infer<typeof BotLinearLinkSchema>

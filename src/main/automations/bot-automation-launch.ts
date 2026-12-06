@@ -20,7 +20,7 @@ import {
   automationRunPrompt
 } from './automation-event-prompt'
 import { captureAutomationRunMessage } from './automation-run-message-capture'
-import type { BotRunFields } from '../bots/bot-chat-session'
+import type { BotRunFields } from '../bots/bot-run-fields'
 import type { AgentJournalAutomationRunNotStartedItem } from '../../shared/agent-journal-orca-card-items'
 import { BotSessionRefusedError } from '../bots/bot-session-refused-error'
 
@@ -38,6 +38,8 @@ export type BotAutomationSessions = {
       beforeFirstMessage?: () => void | Promise<void>
       /** Asked synchronously right before delivery can start; false withdraws the message. */
       beforeDelivery?: () => boolean
+      /** The automation is tagged LTX: its run's conversation never waits at the admission cap. */
+      newChatAdmissionExempt?: true
       /** Recorded before the conversation starts. */
       actsFor: BotConversationActsFor
     }
@@ -215,6 +217,7 @@ export function createBotAutomationDispatcher(
                   text,
                   title: run.title,
                   run: fields,
+                  ...(automation.ltx === true ? { newChatAdmissionExempt: true } : {}),
                   actsFor: {
                     // Its owner: the event is content, whoever made the automation.
                     actsFor: [...OWNER_ACTS_FOR],

@@ -96,7 +96,12 @@ async function launchChat(
                 }
               }
       },
-      { runtime, caller: AUTOMATION_AGENT_CALLER, newChatAdmissionExempt: true },
+      {
+        runtime,
+        caller: AUTOMATION_AGENT_CALLER,
+        // Only an automation tagged LTX keeps its runs above the new-chat cap; others queue for a slot.
+        ...(automation.ltx === true ? { newChatAdmissionExempt: true } : {})
+      },
       {
         onSurfacePublished: (surface) => {
           published = publishedLaunchTarget(runtime, surface)
