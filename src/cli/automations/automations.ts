@@ -36,6 +36,7 @@ import { resolveCurrentWorktreeSelector } from '../workspace-selection/workspace
 import { getExplicitTarget } from './automation-target-flags'
 import {
   getEnabledFlag,
+  getLtxFlag,
   getOptionalProviderFlag,
   getPrecheckFlag,
   getProviderFlag,
@@ -137,6 +138,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
     }
     const target = await resolveDefaultTarget(flags, cwd, client)
     const sourceContext = getSourceContextFlag(flags)
+    const ltx = getLtxFlag(flags)
     const workspaceMode =
       getWorkspaceModeFlag(flags) ?? (target.workspace ? 'existing' : 'new_per_run')
     assertAutomationSetupMode(setupDecision, workspaceMode, flags)
@@ -150,6 +152,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       ...(setupDecision !== undefined ? { setupDecision } : {}),
       ...(target.runContext ? { runContext: target.runContext } : {}),
       ...(sourceContext !== undefined ? { sourceContext } : {}),
+      ...(ltx !== undefined ? { ltx } : {}),
       repo: target.repo,
       workspace: target.workspace,
       workspaceMode,
@@ -191,6 +194,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
     const botEdits = getBotTargetEditFlags(flags)
     const agentEdit = getBotAgentSetupEdit(flags)
     const sourceContext = getSourceContextFlag(flags)
+    const ltx = getLtxFlag(flags)
     const id = getRequiredStringFlag(flags, 'id')
     // Built before the owner read so a contradictory flag still fails without a runtime call.
     const updates = {
@@ -202,6 +206,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       ...(setupDecision !== undefined ? { setupDecision } : {}),
       ...(target.runContext ? { runContext: target.runContext } : {}),
       ...(sourceContext !== undefined ? { sourceContext } : {}),
+      ...(ltx !== undefined ? { ltx } : {}),
       repo: target.repo,
       workspace: target.workspace,
       workspaceMode: getWorkspaceModeFlag(flags),
