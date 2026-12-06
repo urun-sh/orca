@@ -5,7 +5,7 @@ import {
 import { getStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 
 /** Total live chat sessions the host runs before new chats wait for a free slot. */
-export const DEFAULT_NEW_CHAT_ADMISSION_CAP = 20
+export const DEFAULT_NEW_CHAT_ADMISSION_CAP = 40
 /** 0 disables the limit; unset keeps the default. */
 export const NEW_CHAT_ADMISSION_CAP_ENV = 'ORCA_ACP_ADMISSION_CAP'
 /** No event marks a slot freeing (exit, close, idle sleep), so waiters re-read the count. */
