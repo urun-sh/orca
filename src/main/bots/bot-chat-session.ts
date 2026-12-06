@@ -273,7 +273,8 @@ export async function startBotSession(
   const host = () => requireStructuredHost(runtime)
   // A Home Chat never waits at the admission cap; neither does a chat tagged LTX (its bot, or the
   // automation driving it, is tagged LTX). Every other bot chat queues with the host's new chats.
-  const exempt = input.homeChat === true || input.newChatAdmissionExempt === true || bot.ltx === true
+  const exempt =
+    input.homeChat === true || input.newChatAdmissionExempt === true || bot.ltx === true
   const createArgs = {
     runtime,
     ensureHost: host,

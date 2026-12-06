@@ -1,4 +1,7 @@
-import type { AgentSessionAttachResult, AgentSessionMutationResult } from '../../../../shared/agent-session/agent-session-wire'
+import type {
+  AgentSessionAttachResult,
+  AgentSessionMutationResult
+} from '../../../../shared/agent-session/agent-session-wire'
 import { createStructuredAgentSessionForWorktree } from './structured-sessions/creation/structured-agent-session-create'
 import { withNewChatAdmission } from './structured-sessions/creation/structured-agent-session-admission'
 

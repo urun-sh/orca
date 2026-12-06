@@ -12,7 +12,10 @@ import { agentLaunchSurfaceFactory } from '../../agent-launch/agent-launch-surfa
 import { createStructuredAgentSessionForWorktree } from './structured-agent-session-create'
 import { startBotSession } from '../../../../../bots/bot-chat-session'
 import type { Bot } from '../../../../../shared/bot-types'
-import type { AgentSessionAttachResult, AgentSessionMutationResult } from '../../../../../shared/agent-session/agent-session-wire'
+import type {
+  AgentSessionAttachResult,
+  AgentSessionMutationResult
+} from '../../../../../shared/agent-session/agent-session-wire'
 
 vi.mock('./structured-agent-session-create', () => ({
   createStructuredAgentSessionForWorktree: vi.fn(async () => ({

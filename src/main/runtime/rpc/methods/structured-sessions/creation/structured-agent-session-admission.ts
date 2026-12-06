@@ -148,10 +148,15 @@ export function withNewChatAdmission<T>(
   if (args.exempt) {
     return start()
   }
-  if (args.sessionId && getStructuredAgentSessionHost()?.deps.store.getConversation(args.sessionId)) {
+  if (
+    args.sessionId &&
+    getStructuredAgentSessionHost()?.deps.store.getConversation(args.sessionId)
+  ) {
     return start()
   }
-  const signals = (args.signals ?? []).filter((signal): signal is AbortSignal => signal !== undefined)
+  const signals = (args.signals ?? []).filter(
+    (signal): signal is AbortSignal => signal !== undefined
+  )
   const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
   return newChatAdmissionQueue.run(start, signal)
 }

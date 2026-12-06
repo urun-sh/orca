@@ -85,7 +85,16 @@ export function botAutomationSessions(
   return {
     startConversation: async (
       bot,
-      { text, title, sessionId: named, run, actsFor, beforeFirstMessage, beforeDelivery, newChatAdmissionExempt }
+      {
+        text,
+        title,
+        sessionId: named,
+        run,
+        actsFor,
+        beforeFirstMessage,
+        beforeDelivery,
+        newChatAdmissionExempt
+      }
     ) => {
       const clientMessageId = run?.messageId ?? randomUUID()
       const sessionId = await deps.startSession(
