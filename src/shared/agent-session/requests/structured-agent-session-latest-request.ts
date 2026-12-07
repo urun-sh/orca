@@ -32,6 +32,7 @@ import { assistantProse } from './structured-agent-session-assistant-prose'
 import { tookOverPrompt } from '../../native-chat/took-over-notice'
 import { BOT_CREATED_STATUS_LABEL } from '../../bot-created-kickoff'
 import { isQuietBotResult } from '../../bot-quiet-result'
+import { isProviderErrorProse } from './provider-error-prose'
 
 export type StructuredAgentSessionLatestRequest = {
   kind: 'turn' | 'refused-send'
@@ -317,10 +318,12 @@ export function latestStructuredAgentSessionReportedMessage(
 }
 
 /** A root agent message's prose, without visual directives, which belong only in the transcript;
- *  empty for any other row. */
+ *  empty for any other row, and for a provider's error body the CLI wrote as the agent's answer. */
 export function rootAssistantProse(item: AgentJournalRenderItem): string {
   const { body } = item
-  return isRootAgentJournalItem(item) && body.kind === 'message' && body.role === 'assistant'
-    ? withoutNativeChatVisualDirectiveLines(assistantProse(body.blocks))
-    : ''
+  if (!isRootAgentJournalItem(item) || body.kind !== 'message' || body.role !== 'assistant') {
+    return ''
+  }
+  const prose = withoutNativeChatVisualDirectiveLines(assistantProse(body.blocks))
+  return isProviderErrorProse(prose) ? '' : prose
 }
