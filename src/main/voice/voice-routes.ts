@@ -9,6 +9,7 @@ import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { z } from 'zod'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
 import { VOICE_BRIDGE_PATH_PREFIX, type VoiceBridges } from './voice-bridge'
+import { keepAlive, parseBridgeFrame, watchLiveCall } from './voice-call-liveness'
 
 // 1 s of 24 kHz PCM16 is 48 KB; the page sends ~100 ms frames.
 const VOICE_MAX_FRAME_BYTES = 256 * 1024
@@ -33,6 +34,8 @@ export type VoiceRoutesDeps = {
     origin: () => string
     bots: () => { id: string; name: string }[]
   }
+  /** Ping interval on the caller's socket; tests shorten it. */
+  keepaliveMs?: number
 }
 
 function pathOf(request: IncomingMessage): string {
@@ -121,15 +124,6 @@ function liveStarted(peer: WebSocket, browser: WebSocket): Promise<string | null
   })
 }
 
-function parseBridgeFrame(data: RawData): Record<string, unknown> | null {
-  try {
-    const frame: unknown = JSON.parse(String(data))
-    return typeof frame === 'object' && frame !== null ? (frame as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
-}
-
 export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRoutes {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: VOICE_MAX_FRAME_BYTES })
 
@@ -181,12 +175,16 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
   const call = async (ws: WebSocket): Promise<void> => {
     // Mic audio may arrive before the bridge is up; until then it is dropped.
     ws.on('error', () => ws.terminate())
+    keepAlive(ws, deps.keepaliveMs)
+    const openedAt = Date.now()
+    let label = 'call'
     const send = (frame: object): void => {
       if (ws.readyState === ws.OPEN) {
         ws.send(JSON.stringify(frame))
       }
     }
     const end = (reason: string): void => {
+      console.warn(`[voice] ${label} ended before it went live: ${reason}`)
       send({ type: 'ended', reason })
       ws.close(1000)
     }
@@ -205,6 +203,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
       end('no such bot on this Orca')
       return
     }
+    label = `call to ${bot.name} by ${by}`
     const port = deps.listenerPort()
     if (port === null) {
       end('this Orca does not know its listener port')
@@ -237,6 +236,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
         end(`${joined.failed}; ${bot.name} is mid-turn, so its agent was not restarted`)
         return
       }
+      console.warn(`[voice] ${label}: ${joined.failed}; restarted the agent`)
       send({ type: 'status', text: `restarted ${bot.name}'s agent; calling again…` })
       joined = await join()
     }
@@ -245,9 +245,13 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
       return
     }
     if (ws.readyState !== ws.OPEN) {
+      console.warn(`[voice] ${label}: the caller hung up before it went live`)
       joined.peer.close(1000)
       return
     }
+    const liveAt = Date.now()
+    console.warn(`[voice] ${label} live after ${liveAt - openedAt} ms`)
+    watchLiveCall({ label, botName: bot.name, liveAt }, ws, joined.peer)
     pipe(ws, joined.peer)
   }
 
