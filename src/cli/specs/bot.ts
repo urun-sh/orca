@@ -120,13 +120,12 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
   },
   {
     path: ['bot', 'voice-link'],
-    summary:
-      'Mint a single-use link where the person you are answering in Slack talks to you by voice',
+    summary: 'Print the admin.urun.sh Talk page where someone talks to you by voice',
     usage: 'orca bot voice-link [--json]',
     allowedFlags: [...GLOBAL_FLAGS],
     notes: [
-      'Run it from a Slack thread one person messaged you in, when they ask to talk (for example "let\'s talk"), and post the link in the thread. It opens once, within 10 minutes, for that person.',
-      'On the call, what they say reaches you in this thread as their messages; keep your final messages short and speakable, and they are spoken back.'
+      'Run it from a Slack thread when someone asks to talk (for example "let\'s talk"), and post the link in the thread. It opens for admin.urun.sh admins, with no expiry.',
+      'The call runs in your own chat through urun-live; keep your answers short and speakable.'
     ]
   },
   {
