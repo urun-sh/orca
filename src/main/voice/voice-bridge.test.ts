@@ -160,4 +160,94 @@ describe('voice bridge', () => {
       reason: 'uRun Live failed to start: 401; Ada is mid-turn, so its agent was not restarted'
     })
   })
+
+  it('keeps a quiet call up while the caller answers pings, and hangs up the bot once it stops', async () => {
+    const { browser, bot, close } = await liveCall()
+    let botOpen = true
+    const botClosed = new Promise<void>((resolve) =>
+      bot.on('close', () => {
+        botOpen = false
+        resolve()
+      })
+    )
+    // Five answered pings span more than the three-miss limit.
+    const pinged = Promise.withResolvers<void>()
+    let pings = 0
+    browser.on('ping', () => ++pings === 5 && pinged.resolve())
+    await pinged.promise
+    expect(botOpen).toBe(true)
+    // A phone that vanished stops reading its socket, so no pong comes back.
+    browser.pause()
+    await botClosed
+    close()
+  })
+
+  it('tells the caller why when the bot leg drops without its own ended', async () => {
+    const { browser, bot, close } = await liveCall()
+    const ended = new Promise<unknown>((resolve) =>
+      browser.on('message', (data) => {
+        const frame = JSON.parse(String(data))
+        if (frame.type === 'ended') {
+          resolve(frame)
+        }
+      })
+    )
+    bot.close(1011, 'boom')
+    expect(await ended).toEqual({
+      type: 'ended',
+      reason: "Ada's agent left the call (code 1011 boom)"
+    })
+    close()
+  })
 })
+
+/** A call to bot Ada through real sockets, live once the extension's `ready` reaches the browser. */
+async function liveCall() {
+  let port = 0
+  const extension = Promise.withResolvers<WsClient>()
+  const routes = createVoiceRoutes({
+    bridges: new VoiceBridges(),
+    listenerPort: () => port,
+    startBridge: async (_botId, url) => {
+      const socket = new WsClient(url)
+      socket.on('open', () => {
+        socket.send(JSON.stringify({ type: 'ready', sessionId: 's-1' }))
+        extension.resolve(socket)
+      })
+    },
+    restartAgent: async () => true,
+    admin: {
+      enabled: () => true,
+      verify: async () => 'ana@urun.sh',
+      origin: () => 'https://admin.urun.sh',
+      bots: () => [{ id: 'bot-1', name: 'Ada' }]
+    },
+    keepaliveMs: 50
+  })
+  const server = createServer()
+  server.on('upgrade', (request, socket, head) => routes.upgrade(request, socket, head))
+  const listening = Promise.withResolvers<void>()
+  server.listen(0, '127.0.0.1', listening.resolve)
+  await listening.promise
+  port = (server.address() as AddressInfo).port
+  const browser = new WsClient(`ws://127.0.0.1:${port}/voice/call`, {
+    headers: { origin: 'https://admin.urun.sh' }
+  })
+  const ready = Promise.withResolvers<void>()
+  browser.on('message', (data) => {
+    if (JSON.parse(String(data)).type === 'ready') {
+      ready.resolve()
+    }
+  })
+  browser.on('open', () =>
+    browser.send(JSON.stringify({ type: 'start', grant: 'g', botId: 'bot-1' }))
+  )
+  await ready.promise
+  const bot = await extension.promise
+  const close = (): void => {
+    browser.terminate()
+    routes.close()
+    server.close()
+  }
+  return { browser, bot, close }
+}
