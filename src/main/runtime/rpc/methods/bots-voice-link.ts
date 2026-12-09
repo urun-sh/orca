@@ -4,9 +4,10 @@ import { BotVoiceLink } from '../../../../shared/rpc-contract/bots-voice-link-pa
 import { slackThreadOfRef } from '../../../external-conversations/external-conversation-leave-eligibility'
 import { botOfSession } from '../../../bots/bot-session-tabs'
 import { postConnectorAction } from '../../../connector-cloud/connector-actions'
+import type { ConnectorActionArgs } from '../../../../shared/connector-action-contract'
 import { slackActionArgs } from '../../../connector-cloud/connector-slack-text'
 import { chatPaneKey } from '../../../external-conversations/external-conversation-chat'
-import type { VoiceTranscriptPost } from '../../../voice/voice-call-transcript'
+import type { VoiceTranscriptThread } from '../../../voice/voice-call-transcript'
 import { voiceCallLink } from '../../../voice/voice-host'
 import { sessionCallerOf } from '../../orchestration/addressing/orchestration-caller-identity'
 import { defineMethod, InvalidArgumentError, type RpcContext } from '../core'
@@ -18,7 +19,7 @@ function threadTranscript(
   runtime: RpcContext['runtime'],
   botId: string,
   sessionId: string
-): VoiceTranscriptPost | undefined {
+): VoiceTranscriptThread | undefined {
   const target = runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(sessionId))
   // A Slack conversation's id is `T:C:thread:UBOT`; its thread's ref is `slack:T:C:thread`.
   const thread =
@@ -26,21 +27,20 @@ function threadTranscript(
   if (!thread || !slackThreadOfRef(thread)) {
     return undefined
   }
-  return async (text) => {
+  // Names the thread, outside its conversation: the cloud sends a post or attach in the
+  // conversation back to `orca bot reply`, whose turn has ended by now.
+  const act = async (
+    verb: 'post' | 'attach',
+    ref: string,
+    args: ConnectorActionArgs
+  ): Promise<Record<string, unknown>> => {
     const cloud = runtime.getConnectorCloud()
     if (!cloud) {
       throw new Error('this Orca is not connected to Orca Cloud')
     }
-    // A post naming the thread, outside its conversation: the cloud sends a post or reply in the
-    // conversation back to `orca bot reply`, whose turn has ended by now.
     const answer = await postConnectorAction(
       cloud,
-      {
-        botId,
-        verb: 'post',
-        ref: thread,
-        args: slackActionArgs({ text, postId: randomUUID() })
-      },
+      { botId, verb, ref, args: slackActionArgs(args) },
       AbortSignal.timeout(TRANSCRIPT_POST_TIMEOUT_MS)
     )
     if (!answer.ok || !answer.value.ok) {
@@ -48,9 +48,45 @@ function threadTranscript(
         answer.ok ? answer.value.message : (answer.error ?? `HTTP ${answer.status ?? 'none'}`)
       )
     }
-    const { url, target: posted } = answer.value.result
-    const link = typeof url === 'string' ? url : JSON.stringify(posted ?? null)
-    console.warn(`[voice] posted a call transcript to its thread: ${link}`)
+    return answer.value.result
+  }
+  const linkOf = ({ url, target: posted }: Record<string, unknown>): string =>
+    typeof url === 'string' ? url : JSON.stringify(posted ?? null)
+  return {
+    post: async (text) => {
+      const posted = await act('post', thread, { text, postId: randomUUID() })
+      console.warn(`[voice] posted a call transcript to its thread: ${linkOf(posted)}`)
+    },
+    // As `orca slack attach`: a slot cut for the file, its bytes to the slot, then the post.
+    attach: async ({ name, text, comment }) => {
+      const bytes = Buffer.from(text, 'utf8')
+      const stageId = randomUUID()
+      const staged = await act('attach', thread, {
+        upload: { name, size: bytes.length },
+        stage: true,
+        postId: stageId
+      })
+      const upload = staged.upload as { url?: unknown } | undefined
+      if (typeof upload?.url !== 'string') {
+        throw new Error("Orca Cloud didn't say where to send the file")
+      }
+      const sent = await fetch(upload.url, {
+        method: 'POST',
+        body: bytes,
+        signal: AbortSignal.timeout(TRANSCRIPT_POST_TIMEOUT_MS)
+      })
+      await sent.body?.cancel().catch(() => {})
+      if (!sent.ok) {
+        throw new Error(`Slack didn't take ${name} (HTTP ${sent.status})`)
+      }
+      const place = (staged.target as { ref?: unknown } | undefined)?.ref
+      const posted = await act('attach', typeof place === 'string' ? place : thread, {
+        files: [stageId],
+        text: comment,
+        postId: randomUUID()
+      })
+      console.warn(`[voice] attached a call's transcript to its thread: ${linkOf(posted)}`)
+    }
   }
 }
 

@@ -4,7 +4,7 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
 import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
 import { VoiceBridges } from './voice-bridge'
-import type { VoiceTranscriptPost } from './voice-call-transcript'
+import type { VoiceTranscriptThread } from './voice-call-transcript'
 import { createVoiceRoutes, type VoiceRoutes } from './voice-routes'
 
 let listenerPort: number | null = null
@@ -90,7 +90,7 @@ export function setVoiceListener(wsEndpoint: string | null): void {
 export async function voiceCallLink(
   bot: { id: string; name: string },
   user: string,
-  transcriptTo?: VoiceTranscriptPost
+  transcriptTo?: VoiceTranscriptThread
 ): Promise<{ url: string; expiresAt: string }> {
   if (!routes) {
     throw new Error('voice calls are not served on this Orca yet')

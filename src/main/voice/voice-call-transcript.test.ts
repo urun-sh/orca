@@ -5,7 +5,12 @@ import { WebSocket as WsClient, type WebSocket } from 'ws'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VoiceBridges } from './voice-bridge'
 import { parseBridgeFrame } from './voice-call-liveness'
-import { callerSpeakerName, postCallTranscript } from './voice-call-transcript'
+import {
+  callerSpeakerName,
+  postCallTranscript,
+  transcriptPosts,
+  type VoiceTranscriptThread
+} from './voice-call-transcript'
 import { createVoiceRoutes } from './voice-routes'
 
 const said = (who: string, text: string): string =>
@@ -16,15 +21,21 @@ afterEach(() => {
 })
 
 describe('call transcripts', () => {
-  it('post whole turns in batches while the call runs, then the rest at hang-up, in order', async () => {
-    vi.useFakeTimers()
+  it('post only what is new each minute, the rest at hang-up, then the whole call as a file', async () => {
+    vi.useFakeTimers({ now: new Date('2026-07-01T21:00:00Z') })
     const bridge = new EventEmitter()
-    const posts: string[] = []
+    const sent: string[] = []
+    const files: { name: string; text: string }[] = []
     postCallTranscript(
       bridge as unknown as WebSocket,
       { label: 'call', caller: 'keegan', botName: 'CEO' },
-      async (text) => {
-        posts.push(text)
+      {
+        post: async (text) => {
+          sent.push(text)
+        },
+        attach: async ({ name, text }) => {
+          files.push({ name, text })
+        }
       },
       60_000
     )
@@ -33,6 +44,8 @@ describe('call transcripts', () => {
     bridge.emit('message', Buffer.from(JSON.stringify({ type: 'state', mic: 'on' })), false)
     bridge.emit('message', Buffer.alloc(4800), true)
     bridge.emit('message', Buffer.from(said('bot', 'The voice')), false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    // The bot's turn goes on past the minute; only its new words follow.
     bridge.emit('message', Buffer.from(said('bot', ' link fix.')), false)
     await vi.advanceTimersByTimeAsync(60_000)
     // A quiet minute posts nothing.
@@ -40,10 +53,28 @@ describe('call transcripts', () => {
     bridge.emit('message', Buffer.from(said('you', 'Thanks, bye.')), false)
     bridge.emit('close')
     await vi.runAllTimersAsync()
-    expect(posts).toEqual([
-      'keegan: What are you working on?\nCEO: The voice link fix.',
+    expect(sent).toEqual([
+      'keegan: What are you working on?\nCEO: The voice',
+      'CEO: link fix.',
       'keegan: Thanks, bye.'
     ])
+    expect(files).toEqual([
+      {
+        name: 'CEO-call-2026-07-01T21-00Z.txt',
+        text: 'Call with CEO by keegan, 2026-07-01T21:00:00.000Z to 2026-07-01T21:03:00.000Z\n\nkeegan: What are you working on?\nCEO: The voice link fix.\nkeegan: Thanks, bye.\n'
+      }
+    ])
+  })
+
+  it('split a batch into posts under the cap without losing or reordering a word', () => {
+    const lines = [
+      ...Array.from({ length: 40 }, (_, at) => `CEO: point ${at} ${'and more '.repeat(20)}`),
+      `keegan: ${'x'.repeat(9_000)}`,
+      `CEO: ${'word '.repeat(2_000)}`
+    ]
+    const posts = transcriptPosts(lines, 3_500)
+    expect(posts.every((post) => post.length <= 3_500)).toBe(true)
+    expect(posts.join('\n').replace(/\s+/g, '')).toBe(lines.join('\n').replace(/\s+/g, ''))
   })
 
   it('name the caller by an email name, and never by a Slack user id', () => {
@@ -111,9 +142,12 @@ describe('call transcripts', () => {
     }
     const posted = Promise.withResolvers<string>()
     const posts: string[] = []
-    const toThread = async (text: string): Promise<void> => {
-      posts.push(text)
-      posted.resolve(text)
+    const toThread: VoiceTranscriptThread = {
+      post: async (text) => {
+        posts.push(text)
+        posted.resolve(text)
+      },
+      attach: async () => {}
     }
     routes.transcriptTo('c1', toThread)
     await call('c1')
