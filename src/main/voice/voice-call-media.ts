@@ -47,15 +47,16 @@ export class VoiceRtcLeg {
     bridge.send(JSON.stringify({ type: 'media', video: want }))
   }
 
-  /** A bot frame for the leg; false when the call socket should carry it. */
-  fromBot(data: RawData, isBinary: boolean): boolean {
+  /** What the call socket carries of a bot frame: null when the leg took it, untagged PCM when the
+   *  bot still tags frames after the leg dropped. */
+  fromBot(data: RawData, isBinary: boolean): RawData | null {
     if (!isBinary) {
       const frame = smallFrame(data, isBinary)
       if (frame?.type === 'media') {
         this.#tagged = frame.video === 'h264'
-        return true
+        return null
       }
-      return frame?.type === 'transcript' && this.rtc.sendCaption(String(data))
+      return frame?.type === 'transcript' && this.rtc.sendCaption(String(data)) ? null : data
     }
     const bytes = data as Buffer
     const tag = this.#tagged ? bytes[0] : BRIDGE_TAG_PCM
@@ -64,16 +65,16 @@ export class VoiceRtcLeg {
       if (this.rtc.connected) {
         this.rtc.sendVideo(body)
       }
-      return true
+      return null
     }
     if (tag !== BRIDGE_TAG_PCM) {
-      return true
+      return null
     }
     if (!this.rtc.connected) {
-      return false
+      return body
     }
     this.rtc.sendVoice(body)
-    return true
+    return null
   }
 }
 
@@ -146,10 +147,10 @@ export function pipeCall(browser: WebSocket, bridge: WebSocket, leg: VoiceRtcLeg
     }
   })
   bridge.on('message', (data, isBinary) => {
-    if (leg?.fromBot(data, isBinary) || browser.readyState !== browser.OPEN) {
-      return
+    const out = leg ? leg.fromBot(data, isBinary) : data
+    if (out !== null && browser.readyState === browser.OPEN) {
+      browser.send(out, { binary: isBinary })
     }
-    browser.send(data, { binary: isBinary })
   })
   for (const [from, to] of [
     [browser, bridge],
