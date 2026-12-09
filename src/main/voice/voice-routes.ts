@@ -22,6 +22,9 @@ export type VoiceRoutesDeps = {
   listenerPort: () => number | null
   /** Asks the bot's chat to run `/urun-live bridge <url> <by>`; rejects when the chat refuses. */
   startBridge: (botId: string, url: string, by: string) => Promise<void>
+  /** Stops the bot chat's agent unless it is mid-turn, so the next bridge command starts one with
+   *  the extensions on disk now; false when it was left running. */
+  restartAgent: (botId: string) => Promise<boolean>
   admin: {
     /** Off until this host has a bearer to ask the admin panel about grants. */
     enabled: () => boolean
@@ -87,6 +90,44 @@ function pipe(browser: WebSocket, bridge: WebSocket): void {
   }
   forward(browser, bridge)
   forward(bridge, browser)
+}
+
+/** Whether the bridge started a live session: null once it does (statuses and that first frame
+ *  reach the browser), else why not. The browser hanging up ends the wait. */
+function liveStarted(peer: WebSocket, browser: WebSocket): Promise<string | null> {
+  const { promise, resolve } = Promise.withResolvers<string | null>()
+  const onMessage = (data: RawData, isBinary: boolean): void => {
+    const frame = isBinary ? null : parseBridgeFrame(data)
+    if (frame?.type === 'ended') {
+      resolve(typeof frame.reason === 'string' ? frame.reason : 'the bot ended the call')
+      return
+    }
+    if (browser.readyState === browser.OPEN) {
+      browser.send(data, { binary: isBinary })
+    }
+    if (frame?.type !== 'status') {
+      resolve(null)
+    }
+  }
+  const onPeerClose = (): void => resolve('the bot left the call before it started')
+  const onBrowserClose = (): void => peer.close(1000)
+  peer.on('message', onMessage)
+  peer.once('close', onPeerClose)
+  browser.once('close', onBrowserClose)
+  return promise.finally(() => {
+    peer.off('message', onMessage)
+    peer.off('close', onPeerClose)
+    browser.off('close', onBrowserClose)
+  })
+}
+
+function parseBridgeFrame(data: RawData): Record<string, unknown> | null {
+  try {
+    const frame: unknown = JSON.parse(String(data))
+    return typeof frame === 'object' && frame !== null ? (frame as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
 }
 
 export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRoutes {
@@ -169,28 +210,45 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
       end('this Orca does not know its listener port')
       return
     }
-    const bridge = deps.bridges.mint()
-    ws.once('close', bridge.cancel)
-    send({ type: 'status', text: `calling ${bot.name}…` })
-    try {
-      await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
-    } catch (error) {
-      bridge.cancel()
-      end(error instanceof Error ? error.message : String(error))
-      return
+    const join = async (): Promise<{ peer: WebSocket } | { failed: string; retry: boolean }> => {
+      const bridge = deps.bridges.mint()
+      ws.once('close', bridge.cancel)
+      try {
+        await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
+      } catch (error) {
+        bridge.cancel()
+        ws.off('close', bridge.cancel)
+        return { failed: error instanceof Error ? error.message : String(error), retry: false }
+      }
+      send({ type: 'status', text: `waiting for ${bot.name} to join` })
+      const peer = await bridge.paired
+      ws.off('close', bridge.cancel)
+      if (!peer) {
+        return { failed: `${bot.name} did not join the call within 30 s`, retry: true }
+      }
+      const failed = await liveStarted(peer, ws)
+      return failed === null ? { peer } : { failed, retry: true }
     }
-    send({ type: 'status', text: `waiting for ${bot.name} to join` })
-    const peer = await bridge.paired
-    ws.off('close', bridge.cancel)
-    if (!peer) {
-      end(`${bot.name} did not join the call within 30 s`)
+    send({ type: 'status', text: `calling ${bot.name}…` })
+    let joined = await join()
+    // An agent launched before urun-live changed runs the old extension; a fresh one loads the new.
+    if ('failed' in joined && joined.retry && ws.readyState === ws.OPEN) {
+      if (!(await deps.restartAgent(bot.id))) {
+        end(`${joined.failed}; ${bot.name} is mid-turn, so its agent was not restarted`)
+        return
+      }
+      send({ type: 'status', text: `restarted ${bot.name}'s agent; calling again…` })
+      joined = await join()
+    }
+    if ('failed' in joined) {
+      end(joined.failed)
       return
     }
     if (ws.readyState !== ws.OPEN) {
-      peer.close(1000)
+      joined.peer.close(1000)
       return
     }
-    pipe(ws, peer)
+    pipe(ws, joined.peer)
   }
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): boolean => {

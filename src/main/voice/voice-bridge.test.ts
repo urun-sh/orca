@@ -1,6 +1,7 @@
-import type { IncomingMessage } from 'node:http'
+import { createServer, type IncomingMessage } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
-import type { WebSocket } from 'ws'
+import { WebSocket as WsClient, type WebSocket } from 'ws'
 import { describe, expect, it } from 'vitest'
 import { VoiceBridges } from './voice-bridge'
 import { createVoiceRoutes } from './voice-routes'
@@ -58,6 +59,7 @@ describe('voice bridge', () => {
       bridges,
       listenerPort: () => 6768,
       startBridge: async () => {},
+      restartAgent: async () => true,
       admin: {
         enabled: () => true,
         verify: async () => 'ana@urun.sh',
@@ -85,5 +87,77 @@ describe('voice bridge', () => {
     // The refused forward spent nothing: the extension's own connect still pairs.
     expect(bridges.claim(upgradeRequest(bridgePath))).toBeTypeOf('function')
     routes.close()
+  })
+
+  it('restarts a bot agent whose extension fails the start once, and never a busy one', async () => {
+    const call = async (restartAgent: () => Promise<boolean>) => {
+      const starts: string[] = []
+      let port = 0
+      const routes = createVoiceRoutes({
+        bridges: new VoiceBridges(),
+        listenerPort: () => port,
+        startBridge: async (_botId, url) => {
+          starts.push(url)
+          const extension = new WsClient(url)
+          extension.on('open', () => {
+            extension.send(JSON.stringify({ type: 'status', text: 'connecting…' }))
+            extension.send(
+              JSON.stringify(
+                starts.length === 1
+                  ? { type: 'ended', reason: 'uRun Live failed to start: 401' }
+                  : { type: 'ready', sessionId: 's-2' }
+              )
+            )
+          })
+        },
+        restartAgent,
+        admin: {
+          enabled: () => true,
+          verify: async () => 'ana@urun.sh',
+          origin: () => 'https://admin.urun.sh',
+          bots: () => [{ id: 'bot-1', name: 'Ada' }]
+        }
+      })
+      const server = createServer()
+      server.on('upgrade', (request, socket, head) => routes.upgrade(request, socket, head))
+      const listening = Promise.withResolvers<void>()
+      server.listen(0, '127.0.0.1', listening.resolve)
+      await listening.promise
+      port = (server.address() as AddressInfo).port
+      const browser = new WsClient(`ws://127.0.0.1:${port}/voice/call`, {
+        headers: { origin: 'https://admin.urun.sh' }
+      })
+      const frames: { type: string; text?: string; reason?: string }[] = []
+      const settled = Promise.withResolvers<void>()
+      browser.on('message', (data) => {
+        const frame = JSON.parse(String(data))
+        frames.push(frame)
+        if (frame.type === 'ready' || frame.type === 'ended') {
+          settled.resolve()
+        }
+      })
+      browser.on('open', () =>
+        browser.send(JSON.stringify({ type: 'start', grant: 'g', botId: 'bot-1' }))
+      )
+      await settled.promise
+      browser.close()
+      routes.close()
+      server.close()
+      return { starts: starts.length, last: frames.at(-1), statuses: frames.map((f) => f.text) }
+    }
+
+    let restarts = 0
+    const stale = await call(async () => ++restarts > 0)
+    expect(restarts).toBe(1)
+    expect(stale.starts).toBe(2)
+    expect(stale.last).toEqual({ type: 'ready', sessionId: 's-2' })
+    expect(stale.statuses).toContain("restarted Ada's agent; calling again…")
+
+    const busy = await call(async () => false)
+    expect(busy.starts).toBe(1)
+    expect(busy.last).toEqual({
+      type: 'ended',
+      reason: 'uRun Live failed to start: 401; Ada is mid-turn, so its agent was not restarted'
+    })
   })
 })
