@@ -75,29 +75,23 @@ export abstract class OrcaRuntimeWithRestoreStructuredAgentSessionTabsOnce exten
       restored,
       (id) => this.hasCurrentLocalStructuredSessionTab(id)
     )
-    for (const [worktreeId, worktreeChanges] of changes) {
-      await this.changeWindowlessChatTabs(worktreeId, worktreeChanges, (change) =>
-        this.passiveStructuredSessionTabChangeEligible(change)
-      )
-    }
-    const savedOrders = new Map<string, MainSessionTabRows | undefined>()
-    for (const session of restored) {
-      if (host?.isSessionTabVisible(session.sessionId)) {
-        if (!savedOrders.has(session.workspaceId)) {
-          savedOrders.set(
-            session.workspaceId,
-            ORCA_LAYOUT_OWNER_IS_MAIN || !this.hasAuthoritativeWindow()
-              ? this.savedStructuredSessionTabOrder(session.workspaceId)
-              : undefined
-          )
-        }
-        this.projectStructuredAgentSessionTab({
-          ...session,
-          activate: false,
-          notify: false,
-          savedOrder: savedOrders.get(session.workspaceId)
-        })
-      }
+    // One save per host session for every worktree: a save per worktree reloads the whole session.
+    await this.changeWindowlessChatTabs(changes, (change) =>
+      this.passiveStructuredSessionTabChangeEligible(change)
+    )
+    // Projection publishes without writing the store, so every saved order can be read up front.
+    const visible = restored.filter((session) => host?.isSessionTabVisible(session.sessionId))
+    const savedOrders =
+      ORCA_LAYOUT_OWNER_IS_MAIN || !this.hasAuthoritativeWindow()
+        ? this.savedStructuredSessionTabOrders(new Set(visible.map((s) => s.workspaceId)))
+        : null
+    for (const session of visible) {
+      this.projectStructuredAgentSessionTab({
+        ...session,
+        activate: false,
+        notify: false,
+        savedOrder: savedOrders?.get(session.workspaceId) ?? undefined
+      })
     }
     const wasUnverifiable = this.structuredAgentSessionInventoryUnverifiable
     // No host means no one can say which chats exist; with none on disk, empty is the answer.
@@ -136,7 +130,9 @@ export abstract class OrcaRuntimeWithRestoreStructuredAgentSessionTabsOnce exten
       // Captured placement waits for its owner; ordinary opens retain their queued-save lifetime.
       const attempted = input.placement ? await saving : false
       if (attempted) {
-        savedOrder = this.savedStructuredSessionTabOrder(input.workspaceId)
+        savedOrder =
+          this.savedStructuredSessionTabOrders([input.workspaceId]).get(input.workspaceId) ??
+          undefined
         if (
           !savedOrder?.tabs.some(
             (tab) =>
@@ -174,7 +170,8 @@ export abstract class OrcaRuntimeWithRestoreStructuredAgentSessionTabsOnce exten
         ? input.savedOrder
         : (ORCA_LAYOUT_OWNER_IS_MAIN || !this.hasAuthoritativeWindow()) &&
             !(ORCA_LAYOUT_OWNER_IS_MAIN && input.placedByWindow)
-          ? this.savedStructuredSessionTabOrder(input.workspaceId)
+          ? (this.savedStructuredSessionTabOrders([input.workspaceId]).get(input.workspaceId) ??
+            undefined)
           : undefined
     projectStructuredSessionTab(this, { ...input, savedOrder }, (snapshot) =>
       this.emitMobileSessionTabsSnapshot(snapshot)

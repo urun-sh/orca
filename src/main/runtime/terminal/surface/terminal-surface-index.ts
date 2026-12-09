@@ -27,7 +27,7 @@ import {
 import { projectRuntimeSurfaces } from '../records/runtime-leaf-record-projection'
 import type { WorkspaceLayoutReads } from './workspace-layout-stream'
 import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
-import { loadChatTabLayout } from '../../session-tabs/chat/agent-session-tab-layout'
+import { projectSavedSessionTabs } from './saved-session-tabs-by-partition'
 import {
   projectedWorkspacesByWorktree,
   type ProjectedWorkspace
@@ -231,15 +231,12 @@ export class TerminalSurfaceIndex {
   }
 
   /** Saved rows from their owning partition, with or without a window or main surface graph. */
-  sessionTabsOf(worktreeId: string): ProjectedSessionTabs | null {
-    const hostId = this.homeOf(worktreeId)
-    const session = hostId ? this.deps.savedSession?.(hostId) : null
-    if (!hostId || !session) {
-      return null
-    }
-    const { layout, desktopView, facts } = loadChatTabLayout(hostId, session, worktreeId).loaded
-    const workspace = layout.workspaces[worktreeId]
-    return workspace ? projectSessionTabs(worktreeId, workspace, desktopView, facts, false) : null
+  sessionTabsOf(worktreeIds: Iterable<string>): Map<string, ProjectedSessionTabs | null> {
+    return projectSavedSessionTabs(
+      worktreeIds,
+      (key) => this.homeOf(key),
+      (hostId) => this.deps.savedSession?.(hostId)
+    )
   }
 
   /** Main-owned rows from the partitions last projected: reads no session. */

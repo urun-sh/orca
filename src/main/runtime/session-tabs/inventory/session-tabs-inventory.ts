@@ -12,7 +12,6 @@ import { OrcaRuntimeWithSyncWindowGraph } from '../../session-graph/session-wind
 import { mainTerminalSurfaces } from '../../terminal/surface/main-terminal-surfaces'
 import type { MainTerminalSurfacesHost } from '../../terminal/surface/main-terminal-surfaces-host'
 import type { WorkspaceLayoutReads } from '../../terminal/surface/workspace-layout-stream'
-import type { MainSessionTabRows } from '../layout/main-session-tab-rows'
 import type {
   RuntimeMobileSessionTabsResult,
   RuntimeSyncedTab,
@@ -53,8 +52,9 @@ export abstract class OrcaRuntimeWithCollectMobileVisibleGraphChangedWorktrees e
     return (pty) => paneOfPty(pty, mainPane)
   }
 
-  protected savedStructuredSessionTabOrder(worktreeId: string): MainSessionTabRows | undefined {
-    return this.mainSurfaces().savedSessionTabsOf(worktreeId) ?? undefined
+  /** Each owning partition is read once for all the worktrees routed to it. */
+  protected savedStructuredSessionTabOrders(worktreeIds: Iterable<string>) {
+    return this.mainSurfaces().savedSessionTabsOf(worktreeIds)
   }
 
   private mainSurfaces(): ReturnType<typeof mainTerminalSurfaces> {

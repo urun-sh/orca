@@ -20,7 +20,7 @@ import { getRuntimeBrowserPageRegistry } from '../../browser/client-pages/runtim
 import { applyBrowserSessionTabSelection } from '../../browser/tabs/browser-session-tab-selection-snapshot'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { StructuredAgentSessionCloseCause } from '../../../native-chat/agent-session-wire/termination/structured-agent-session-host-lifetime'
-import { chatTabId, withChatTabChanges, type ChatTabChange } from './agent-session-tab-layout'
+import { chatTabId, saveChatTabChangesByHost, type ChatTabChange } from './agent-session-tab-layout'
 import { createChatTabLayoutQueue } from './agent-session-tab-layout-queue'
 import type * as LayoutCommands from '../../terminal/layout/runtime-layout-apply'
 import { ORCA_LAYOUT_OWNER_IS_MAIN } from '../../../../shared/workspace-layout/layout-owner-switch'
@@ -244,7 +244,8 @@ export abstract class OrcaRuntimeWithCloseStructuredAgentSessionTab extends Orca
   ): Promise<boolean> {
     const tabId = chat.tabId ?? chatTabId(chat.sessionId)
     let attempted = false
-    await this.changeWindowlessChatTabs(worktreeId, [{ open: { ...chat, tabId } }], () => {
+    const open = { open: { ...chat, tabId } }
+    await this.changeWindowlessChatTabs(new Map([[worktreeId, [open]]]), () => {
       const session = this.getWorkspaceSessionForWorktree(worktreeId)
       const eligible =
         !!session &&
@@ -277,40 +278,37 @@ export abstract class OrcaRuntimeWithCloseStructuredAgentSessionTab extends Orca
       this.queueChatTabChanges(changesNow)
     } else {
       for (const queued of changesNow()) {
-        this.changeWindowlessChatTabs(queued.worktreeId, [queued.change], queued.eligible)
+        this.changeWindowlessChatTabs(
+          new Map([[queued.worktreeId, [queued.change]]]),
+          queued.eligible
+        )
       }
     }
   }
 
   // A window saves its own layout whole, chat tabs included; only a host with none saves them here.
   protected changeWindowlessChatTabs(
-    worktreeId: string,
-    changes: readonly ChatTabChange[],
+    changesByWorktree: ReadonlyMap<string, readonly ChatTabChange[]>,
     eligible?: (change: ChatTabChange) => boolean
   ): Promise<void> {
     // Main-owned layouts place chat tabs with or without a window.
     if (ORCA_LAYOUT_OWNER_IS_MAIN) {
       return this.queueChatTabChanges(
-        changes.map((change) => ({
-          worktreeId,
-          change,
-          ...(eligible ? { eligible: () => eligible(change) } : {})
-        }))
+        [...changesByWorktree].flatMap(([worktreeId, changes]) =>
+          changes.map((change) => ({
+            worktreeId,
+            change,
+            ...(eligible ? { eligible: () => eligible(change) } : {})
+          }))
+        )
       )
     }
-    const session = this.hasAuthoritativeWindow()
-      ? null
-      : this.getWorkspaceSessionForWorktree(worktreeId)
-    const next =
-      session &&
-      withChatTabChanges(
-        this.getWorkspaceSessionHostIdForWorktree(worktreeId),
-        session,
-        worktreeId,
-        eligible ? changes.filter(eligible) : changes
-      )
-    if (next) {
-      this.setWorkspaceSessionForWorktree(worktreeId, next)
+    if (!this.hasAuthoritativeWindow()) {
+      saveChatTabChangesByHost(changesByWorktree, eligible, {
+        hostIdOf: (worktreeId) => this.tryGetWorkspaceSessionHostIdForWorktree(worktreeId),
+        sessionOf: (worktreeId) => this.getWorkspaceSessionForWorktree(worktreeId),
+        save: (worktreeIds, next) => this.setWorkspaceSessionForWorktrees(worktreeIds, next)
+      })
     }
     return Promise.resolve()
   }

@@ -3,7 +3,7 @@
 import type { AgentType } from '../../../../shared/agent-status/contracts/agent-status-types'
 import type { ExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import { applyLayoutCommand } from '../../../../shared/workspace-layout/workspace-layout-commands'
-import { loadWorkspaceLayout } from '../../../../shared/workspace-layout/persistence/workspace-layout-load'
+import { loadWorkspaceLayoutWithoutReport } from '../../../../shared/workspace-layout/persistence/workspace-layout-load'
 import { nameBasedLoadContext } from '../../../../shared/workspace-layout/persistence/workspace-layout-minted-ids'
 import type { CommandOf } from '../../../../shared/workspace-layout/workspace-layout-command-types'
 import type { WorkspaceLayout } from '../../../../shared/workspace-layout/workspace-layout-model'
@@ -111,12 +111,14 @@ export function chatTabLayoutCommand(
   }
 }
 
+// Callers read or rewrite the loaded layout; none reads the stored-to-saved diff, which
+// costs a full save plus a field-by-field canonical stringify of the whole host session.
 export function loadChatTabLayout(
   hostId: ExecutionHostId,
   session: WorkspaceSessionState,
   worktreeId: string
 ) {
-  const loaded = loadWorkspaceLayout(hostId, session, nameBasedLoadContext())
+  const loaded = loadWorkspaceLayoutWithoutReport(hostId, session, nameBasedLoadContext())
   return { loaded, activeGroupId: loaded.desktopView.activeGroupIdByWorktree?.[worktreeId] }
 }
 
@@ -126,32 +128,75 @@ export function withChatTabChanges(
   worktreeId: string,
   changes: readonly ChatTabChange[]
 ): WorkspaceSessionState | null {
-  const { loaded, activeGroupId } = loadChatTabLayout(hostId, session, worktreeId)
+  return withChatTabChangesByWorktree(hostId, session, new Map([[worktreeId, changes]]))
+}
+
+/** One load and one save of the host session for every worktree's changes: the session holds
+ *  every worktree, so a load per worktree costs worktrees × session size. */
+function withChatTabChangesByWorktree(
+  hostId: ExecutionHostId,
+  session: WorkspaceSessionState,
+  changesByWorktree: ReadonlyMap<string, readonly ChatTabChange[]>
+): WorkspaceSessionState | null {
+  const loaded = loadWorkspaceLayoutWithoutReport(hostId, session, nameBasedLoadContext())
   let layout = loaded.layout
-  for (const change of changes) {
-    for (let step = 0; step < 2; step++) {
-      const command = chatTabLayoutCommand(
-        layout.workspaces[worktreeId],
-        activeGroupId,
-        worktreeId,
-        change
-      )
-      const applied = command
-        ? applyLayoutCommand(layout, command, {
-            mintId: randomUUID,
-            mintLeafId: randomUUID,
-            now: Date.now
-          })
-        : null
-      if (applied?.ok) {
-        layout = applied.model
-      }
-      if (!applied?.ok || !('open' in change) || command?.type !== 'closeTabs') {
-        break
+  for (const [worktreeId, changes] of changesByWorktree) {
+    const activeGroupId = loaded.desktopView.activeGroupIdByWorktree?.[worktreeId]
+    for (const change of changes) {
+      for (let step = 0; step < 2; step++) {
+        const command = chatTabLayoutCommand(
+          layout.workspaces[worktreeId],
+          activeGroupId,
+          worktreeId,
+          change
+        )
+        const applied = command
+          ? applyLayoutCommand(layout, command, {
+              mintId: randomUUID,
+              mintLeafId: randomUUID,
+              now: Date.now
+            })
+          : null
+        if (applied?.ok) {
+          layout = applied.model
+        }
+        if (!applied?.ok || !('open' in change) || command?.type !== 'closeTabs') {
+          break
+        }
       }
     }
   }
   return layout === loaded.layout ? null : saveWorkspaceLayout({ ...loaded, layout })
+}
+
+/** Saves eligible changes with one write per host session, never one per worktree: startup
+ *  restores chat tabs across every worktree at once. */
+export function saveChatTabChangesByHost(
+  changesByWorktree: ReadonlyMap<string, readonly ChatTabChange[]>,
+  eligible: ((change: ChatTabChange) => boolean) | undefined,
+  host: {
+    hostIdOf: (worktreeId: string) => ExecutionHostId | null
+    sessionOf: (worktreeId: string) => WorkspaceSessionState | null
+    save: (worktreeIds: readonly string[], next: WorkspaceSessionState) => void
+  }
+): void {
+  const byHost = new Map<ExecutionHostId, Map<string, readonly ChatTabChange[]>>()
+  for (const [worktreeId, changes] of changesByWorktree) {
+    const hostId = host.hostIdOf(worktreeId)
+    if (hostId) {
+      const hostChanges = byHost.get(hostId) ?? new Map<string, readonly ChatTabChange[]>()
+      byHost.set(hostId, hostChanges.set(worktreeId, eligible ? changes.filter(eligible) : changes))
+    }
+  }
+  for (const [hostId, hostChanges] of byHost) {
+    const worktreeIds = [...hostChanges.keys()]
+    // Every worktree here routes to this host, so each names the same session partition.
+    const session = host.sessionOf(worktreeIds[0]!)
+    const next = session && withChatTabChangesByWorktree(hostId, session, hostChanges)
+    if (next) {
+      host.save(worktreeIds, next)
+    }
+  }
 }
 
 export function chatTabId(sessionId: string): string {
