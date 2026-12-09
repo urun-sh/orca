@@ -15,6 +15,7 @@ import {
   type SessionLaunchedTools
 } from '../mcp-servers/session-mcp-launch'
 import { sessionHostMcpDelivered } from '../mcp-servers/session-host-mcp-delivery'
+import { ompExtensionsLaunches } from '../omp/omp-extensions-revision'
 import { createBotTurnContext } from './bot-turn-context'
 import type { TurnEndedVerdict } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import type { BotChatJournal } from './bot-turn-rows'
@@ -98,6 +99,7 @@ export function botStructuredSessionWiring(deps: {
   /** The tools each chat's running agent launched with; a chat with none here never refreshes.
    *  Every chat that got host servers is here, so the oldest fall out past a bound. */
   const launchedTools = new BoundedMap<string, SessionLaunchedTools>({ maxEntries: 2_000 })
+  const ompExtensions = ompExtensionsLaunches()
   /** Chats whose agent loaded the bot's folder and rereads it: a change needs only the names. */
   const liveSkills = new Set<string>()
   const turnContext = createBotTurnContext(
@@ -191,29 +193,37 @@ export function botStructuredSessionWiring(deps: {
     },
     // Every session: a bot's own tools in its home, and the host's MCP servers where they're on.
     resolveSessionToolServers: async (record, launchDirectory) => {
-      const { tools, launched } = await sessionMcpLaunchTools(
-        botOfRecord(record),
-        record,
-        launchDirectory
-      )
+      const bot = botOfRecord(record)
+      const { tools, launched } = await sessionMcpLaunchTools(bot, record, launchDirectory)
       if (launched) {
         launchedTools.set(record.sessionId, launched)
       } else {
         launchedTools.delete(record.sessionId)
       }
+      if (bot && record.provider === 'omp') {
+        await ompExtensions.launched(record.sessionId)
+      } else {
+        ompExtensions.forget(record.sessionId)
+      }
       return tools
     },
+    // A bot's omp also restarts at rest for extensions changed since it launched (a voice call
+    // needs the current urun-live).
     launchTools: {
       changed: async (sessionId) => {
         const launched = launchedTools.get(sessionId)
         return (
-          launched !== undefined &&
-          (await sessionLaunchToolsChanged(launched, sessionHostMcpDelivered(sessionId)))
+          (launched !== undefined &&
+            (await sessionLaunchToolsChanged(launched, sessionHostMcpDelivered(sessionId)))) ||
+          (await ompExtensions.changed(sessionId))
         )
       },
       outdated: (sessionId) => {
         const launched = launchedTools.get(sessionId)
-        return launched !== undefined && sessionLaunchToolsOutdated(launched)
+        return (
+          (launched !== undefined && sessionLaunchToolsOutdated(launched)) ||
+          ompExtensions.outdated(sessionId)
+        )
       }
     },
     prepareSessionLinkedSkills: async (record) => {
