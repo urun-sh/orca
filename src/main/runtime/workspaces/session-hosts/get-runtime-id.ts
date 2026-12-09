@@ -52,23 +52,25 @@ export abstract class OrcaRuntimeWithGetRuntimeId extends TerminalListHostScope 
   }
 
   setWorkspaceSessionForWorktree(worktreeId: string, session: WorkspaceSessionState): void {
-    // Only a mounted crew reads names, and a write changes only this worktree's partition.
+    this.setWorkspaceSessionForWorktrees([worktreeId], session)
+  }
+
+  /** One write of a partition every listed worktree routes to, comparing crew names per worktree. */
+  protected setWorkspaceSessionForWorktrees(
+    worktreeIds: readonly string[],
+    session: WorkspaceSessionState
+  ): void {
+    // Only a mounted crew reads names, and a write changes only these worktrees' partition.
     const watched = this.crewChanges.hasListeners()
     // A crew kept with nobody reading refreshes names on its next read instead of comparing every write.
     const compared = watched && this.crewChanges.hasActiveListeners()
-    const scope = { worktreeId }
-    const before = compared
-      ? crewWorkspaceNames(this.workspaceSessions.get(worktreeId), scope)
-      : null
-    this.workspaceSessions.setForWorktree(worktreeId, session)
-    if (
-      watched &&
-      (!compared ||
-        !isDeepStrictEqual(
-          before,
-          crewWorkspaceNames(this.workspaceSessions.get(worktreeId), scope)
-        ))
-    ) {
+    const names = () =>
+      worktreeIds.map((worktreeId) =>
+        crewWorkspaceNames(this.workspaceSessions.get(worktreeId), { worktreeId })
+      )
+    const before = compared ? names() : null
+    this.workspaceSessions.setForWorktree(worktreeIds[0]!, session)
+    if (watched && (!compared || !isDeepStrictEqual(before, names()))) {
       this.crewChanges.notify(new Set(['names']))
     }
   }

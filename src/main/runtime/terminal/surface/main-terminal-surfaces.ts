@@ -53,8 +53,10 @@ class MainSurfacePublisher {
       : composed
   }
 
-  savedSessionTabsOf(worktreeId: string): ReturnType<TerminalSurfaceIndex['sessionTabsOf']> {
-    return this.index.sessionTabsOf(worktreeId)
+  savedSessionTabsOf(
+    worktreeIds: Iterable<string>
+  ): ReturnType<TerminalSurfaceIndex['sessionTabsOf']> {
+    return this.index.sessionTabsOf(worktreeIds)
   }
 
   /** A workspace main owns publishes main's terminal and editor rows; any other, the window's. */
