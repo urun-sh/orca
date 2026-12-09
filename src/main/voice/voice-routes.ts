@@ -13,7 +13,7 @@ import type { VoiceGrant } from './voice-admin-grant'
 import { VOICE_BRIDGE_PATH_PREFIX } from './voice-bridge'
 import { keepAlive, watchLiveCall } from './voice-call-liveness'
 import { openVoiceRtcLeg, pipeCall } from './voice-call-media'
-import { VoiceCallThreads, type VoiceTranscriptPost } from './voice-call-transcript'
+import { VoiceCallThreads, type VoiceTranscriptThread } from './voice-call-transcript'
 import { dialBot, socketDialer, type VoiceDialDeps, type VoiceDialResult } from './voice-dial'
 import { VOICE_WARM_TTL_MS, VoiceWarms } from './voice-prewarm'
 
@@ -60,7 +60,7 @@ export type VoiceRoutes = WebSocketTransportRoutes & {
   /** POST /voice/prewarm's work, also run in-process for a bot's own call link. */
   prewarm: (grant: string, botId: string) => Promise<VoicePrewarmAnswer>
   /** Where the call a link's grant picks up posts its words: the thread the link was asked from. */
-  transcriptTo: (grant: string, post: VoiceTranscriptPost) => void
+  transcriptTo: (grant: string, thread: VoiceTranscriptThread) => void
 }
 
 function pathOf(request: IncomingMessage): string {
@@ -319,7 +319,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     request,
     upgrade,
     prewarm,
-    transcriptTo: (grant, post) => threads.hold(grant, post),
+    transcriptTo: (grant, thread) => threads.hold(grant, thread),
     close: () => {
       warms.close()
       for (const ws of sockets.clients) {
