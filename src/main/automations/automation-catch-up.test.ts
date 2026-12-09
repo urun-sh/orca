@@ -352,3 +352,48 @@ describe('automation catch-up after a scheduler stall', () => {
     expect(entry.nextRunAt).toBe(at('03:45:00'))
   })
 })
+
+describe('a wait whose chat launch queues at the new-chat admission cap', () => {
+  /** Settles to 'stalled' when `pass` is still pending after `ms` of real time. */
+  const settlesWithin = (pass: Promise<void>, ms: number): Promise<'settled' | 'stalled'> =>
+    Promise.race([
+      pass.then(() => 'settled' as const),
+      new Promise<'stalled'>((resolve) => setTimeout(() => resolve('stalled'), ms))
+    ])
+
+  it('never holds the due pass, so the reaper and other schedules still run', async () => {
+    // 2026-12-09: a wait's queued chat held the pass 09:00-18:28Z and the hourly reaper never ran.
+    const wait = automation({
+      id: 'automation-wait',
+      name: 'Wait for CI',
+      // Its own run id: the harness names runs by their scheduled time.
+      once: { by: at('08:59:30') },
+      nextRunAt: at('08:59:30')
+    })
+    const reaper = automation({
+      id: 'automation-reaper',
+      name: 'Reap idle ACPs',
+      rrule: everyMinute,
+      dtstart: at('09:00:00'),
+      nextRunAt: at('09:00:00')
+    })
+    const scheduler = harness([wait, reaper])
+    const queued = vi.fn((): Promise<void> => new Promise(() => {}))
+    scheduler.ctx.dispatch = queued
+    // The queued launch holds the wait's lane, as the real dispatch does until its chat starts.
+    const inLane = scheduler.ctx.inLane
+    scheduler.ctx.inLane = (automationId, operation) =>
+      queued.mock.calls.length > 0 && automationId === wait.id
+        ? new Promise(() => {})
+        : inLane(automationId, operation)
+
+    expect(await settlesWithin(scheduler.tick(at('09:00:00')), 1_000)).toBe('settled')
+    await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(1))
+    expect(scheduledFor(scheduler.launched)).toEqual([at('09:00:00')])
+
+    await scheduler.complete(scheduler.launched[0])
+    expect(await settlesWithin(scheduler.tick(at('09:01:00')), 1_000)).toBe('settled')
+    expect(queued).toHaveBeenCalledTimes(1)
+    expect(scheduledFor(scheduler.launched)).toEqual([at('09:00:00'), at('09:01:00')])
+  })
+})

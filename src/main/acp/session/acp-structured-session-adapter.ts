@@ -40,6 +40,7 @@ import { AcpStructuredChildren } from './children/acp-structured-child-lifecycle
 import { AcpConversationCopies } from '../conversation-copy/acp-conversation-copies'
 import { AcpTextTasks } from '../text-task/acp-text-task'
 import { supportsAcpStructuredLocation } from './acp-structured-location-support'
+import { ompAcpProcessTreeIdle } from './acp-omp-process-tree'
 import { acpAcquireFailure } from './start/acp-startup-outcome'
 import { openAcpStart } from './start/acp-structured-start-open'
 import { admitStructuredAgentSessionInput } from '../../native-chat/agent-session-wire/delivery/structured-agent-session-input-admission'
@@ -249,12 +250,16 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
     return session ? childState.isAcpReadySession(session) && session.turns.running : false
   }
 
-  confirmIdle: NonNullable<SessionAdapter['confirmIdle']> = (sessionId) => {
+  confirmIdle: NonNullable<SessionAdapter['confirmIdle']> = (sessionId, options) => {
     const session = this.children.sessions.get(sessionId)
-    // OMP cannot prove that a finished parent has no background work or pending results.
-    return session?.spec.agent === 'omp' && !session.connection.exited
-      ? Promise.resolve('unknown')
-      : undefined
+    if (session?.spec.agent !== 'omp' || session.connection.exited) {
+      return undefined
+    }
+    // OMP cannot prove that a finished parent has no background work or pending results; asked
+    // for it, its process tree can still show that it runs nothing.
+    const pid = options?.processTree ? session.connection.pid : undefined
+    const treeIdle = pid === undefined ? null : ompAcpProcessTreeIdle(pid)
+    return Promise.resolve(treeIdle === null ? 'unknown' : treeIdle ? 'idle' : 'busy')
   }
 
   holdsLiveProviderProcess = (sessionId: string, generation: string): boolean => {

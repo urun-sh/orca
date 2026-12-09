@@ -186,6 +186,9 @@ export class StructuredAgentSessionHost {
    *  so does a viewer unless `anyway`. */
   releaseIdleSession = (id: string, anyway?: boolean) => this.lifetime.idleSweep.release(id, anyway)
 
+  /** A new chat waits at the admission cap: stop the longest-idle agent with no open work. */
+  evictForAdmission = (minIdleMs: number) => this.lifetime.idleSweep.evictForAdmission(minIdleMs)
+
   /** Stop hidden children too, using one bounded host snapshot. */
   sleepWorkspace = createStructuredAgentSessionWorkspaceSleeper(() => this.collaborators())
 

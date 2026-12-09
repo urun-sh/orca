@@ -15,6 +15,11 @@ type RunningChild = NonNullable<StructuredAgentSessionHostSession['child']>
 export const STRUCTURED_AGENT_SESSION_IDLE_SWEEP_INTERVAL_MS = 5 * 60_000
 export const STRUCTURED_AGENT_SESSION_IDLE_MS = DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES * 60_000
 
+/** What an admission eviction did: the agent it stopped, or why every resident stays. */
+export type StructuredAgentSessionAdmissionEviction =
+  | { sessionId: string; idleMs: number }
+  | { sessionId: null; reason: string }
+
 export type StructuredAgentSessionIdleSweepDeps = {
   sessions: ReadonlyMap<string, StructuredAgentSessionHostSession> & {
     lastActivityAt: (sessionId: string) => number | undefined
@@ -30,7 +35,10 @@ export type StructuredAgentSessionIdleSweepDeps = {
   /** Provider-retained, unanswered sends. */
   providerHoldsDispatch: (sessionId: string) => boolean
   /** Provider-declared background work, asked fresh before a running child's idle stop. */
-  confirmIdle: (sessionId: string) => Promise<AgentSessionIdleConfirmation> | undefined
+  confirmIdle: (
+    sessionId: string,
+    options?: { processTree?: true }
+  ) => Promise<AgentSessionIdleConfirmation> | undefined
   store: StructuredAgentSessionCurrentWorkHost['store']
   /** Already inside nonreentrant session serialization. */
   stopAgent: (sessionId: string) => Promise<void>
@@ -123,6 +131,42 @@ export class StructuredAgentSessionIdleSweep {
     }
   }
 
+  /**
+   * A new chat waits at the admission cap: stop the longest-idle agent idle `minIdleMs` or more
+   * with no open work, whatever the window or a viewer says. A turn, queued or owed work, or a
+   * process still running under the agent keeps it, as in the sweep; an agent that cannot declare
+   * its work answers from its process tree. Its chat resumes on its next message.
+   */
+  async evictForAdmission(minIdleMs: number): Promise<StructuredAgentSessionAdmissionEviction> {
+    const now = this.deps.now()
+    const idle = [...this.deps.sessions]
+      .flatMap(([id, session]) =>
+        // Delivering means a turn is live; skipping it here spares a wait on its lane.
+        session.child && session.child.phase !== 'starting' && !this.deps.deliveryActive(id)
+          ? [{ id, idleMs: now - (this.deps.sessions.lastActivityAt(id) ?? now) }]
+          : []
+      )
+      .filter((resident) => resident.idleMs >= minIdleMs)
+      .sort((a, b) => b.idleMs - a.idleMs)
+    for (const resident of idle) {
+      if (this.deps.isDisposed()) {
+        break
+      }
+      await this.sweepSession(resident.id, minIdleMs, () => minIdleMs, true)
+      if (!this.deps.sessions.get(resident.id)?.child) {
+        return { sessionId: resident.id, idleMs: resident.idleMs }
+      }
+    }
+    const floor = minIdleMs > 0 ? ` idle ${Math.round(minIdleMs / 1000)}s or more` : ''
+    return {
+      sessionId: null,
+      reason:
+        idle.length === 0
+          ? `no started resident agent${floor}`
+          : `all ${idle.length} started resident agents${floor} hold a turn, owed work or a running process`
+    }
+  }
+
   private idleWindow(): number | null {
     return this.deps.idleMs ? this.deps.idleMs() : STRUCTURED_AGENT_SESSION_IDLE_MS
   }
@@ -135,7 +179,8 @@ export class StructuredAgentSessionIdleSweep {
   private async sweepSession(
     sessionId: string,
     agentIdleMs: number | null,
-    release?: () => 0 | null
+    release?: () => number | null,
+    processTree?: true
   ): Promise<void> {
     const unconfirmed = await this.deps.serialize(sessionId, () =>
       this.tickUnderSerialize(sessionId, release ? release() : agentIdleMs, null, !!release)
@@ -143,7 +188,8 @@ export class StructuredAgentSessionIdleSweep {
     if (!unconfirmed) {
       return
     }
-    const answer = (await this.deps.confirmIdle(sessionId)) ?? 'idle'
+    const answer =
+      (await this.deps.confirmIdle(sessionId, processTree ? { processTree } : undefined)) ?? 'idle'
     if (answer === 'unknown') {
       return
     }
