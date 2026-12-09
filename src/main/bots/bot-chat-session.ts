@@ -19,6 +19,7 @@ import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import {
   sendAgentTurn,
+  type AgentTurnDelivery,
   type StructuredAgentTurnHost,
   type StructuredSessionTurnOutcome
 } from '../runtime/orchestration/turn-delivery/send-agent-turn'
@@ -135,7 +136,8 @@ export function botChatSessions(deps: BotChatDependencies) {
     sessionId: string,
     text: string,
     from?: BotChatSender,
-    run?: BotRunFields
+    run?: BotRunFields,
+    delivery: AgentTurnDelivery = 'queue'
   ): Promise<Delivered> => {
     const sender =
       from === 'bot-created' || from === 'card-answer'
@@ -156,7 +158,7 @@ export function botChatSessions(deps: BotChatDependencies) {
         ...(from ? {} : { personsMessage: true }),
         operationId: run?.messageId ?? mintAgentSessionOperationId(Date.now()),
         expectedRuntimeFence: host.deps.store.requireWritableRecord(sessionId).lease.runtimeFence,
-        delivery: 'queue'
+        delivery
       }
     })
     return { sessionId, outcome, fingerprint: agentSessionSendBodyFingerprint(sessionId, body) }
@@ -182,19 +184,20 @@ export function botChatSessions(deps: BotChatDependencies) {
   }
 
   /** Held through admission, so a reset cannot retire the Chat between choosing and sending. Queues
-   *  behind a running turn. `from` is absent for a person; `bot-created` is Orca's own first turn;
-   *  `card-answer` is an owner's click on a card, which the chat draws as nothing; `took-over` is
-   *  Orca's turn handing the bot a workspace.
+   *  behind a running turn unless `delivery` is 'now'. `from` is absent for a person; `bot-created`
+   *  is Orca's own first turn; `card-answer` is an owner's click on a card, which the chat draws as
+   *  nothing; `took-over` is Orca's turn handing the bot a workspace.
    *  Returns the Chat it went to, and the fingerprint of the body it sent, which a queued card keeps
    *  until it is edited. */
   const send = (
     botId: string,
     text: string,
     from?: BotChatSender,
-    run?: BotRunFields
+    run?: BotRunFields,
+    delivery?: AgentTurnDelivery
   ): Promise<Delivered> =>
     deliverUnderLock(botId, async (host, bot, admitting) =>
-      deliver(host, admitting, botId, await open(host, bot), text, from, run)
+      deliver(host, admitting, botId, await open(host, bot), text, from, run, delivery)
     )
 
   /** As `sendToChat`, into another of the bot's chats the caller already checked takes mail. */

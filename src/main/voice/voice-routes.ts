@@ -1,31 +1,27 @@
-// The voice page, its call socket, and the uRun admin panel's bot list and link minting, served on
-// the runtime's own listener (tailnet TLS in front of it gives the page the HTTPS a mic needs).
-//   GET  /voice/<token>            the page; does not spend the link
-//   WS   /voice/<token>/socket     claims the link once and runs the call
-//   GET  /voice/admin/bots         admin grant: the bots here
-//   POST /voice/admin/links        admin grant, {botId}: a link path into that bot's Chat
+// The admin.urun.sh Talk page's call socket, the bot's bridge back into it, and the panel's bot list,
+// served on the runtime's own listener (the call itself runs in the bot's omp, via urun-live).
+//   WS   /voice/call                the browser: admin Origin, then {type:'start',grant,botId}
+//   WS   /voice/bridge/<token>      the bot's urun-live extension, direct loopback only, token once
+//   GET  /voice/admin/bots          admin grant: the bots here
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { WebSocketServer, type WebSocket } from 'ws'
+import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { z } from 'zod'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
-import { connectGptLive } from './gpt-live-connection'
-import { VoiceCall } from './voice-call'
-import type { VoiceGrant, VoiceLinks } from './voice-links'
-import { VOICE_PAGE_HEADERS, voicePage, voiceRefusedPage, voiceVideoMode } from './voice-page'
+import { VOICE_BRIDGE_PATH_PREFIX, type VoiceBridges } from './voice-bridge'
 
-// 1 s of 24 kHz PCM16 is 48 KB; the page sends ~85 ms frames.
+// 1 s of 24 kHz PCM16 is 48 KB; the page sends ~100 ms frames.
 const VOICE_MAX_FRAME_BYTES = 256 * 1024
-const MAX_ADMIN_BODY_BYTES = 4 * 1024
-const PAGE_PATH = /^\/voice\/([\w-]{43})$/
-const SOCKET_PATH = /^\/voice\/([\w-]{43})\/socket$/
-const LinkBody = z.object({ botId: z.string() })
+const START_TIMEOUT_MS = 10_000
+const CALL_PATH = '/voice/call'
+const StartFrame = z.object({ type: z.literal('start'), grant: z.string(), botId: z.string() })
 
 export type VoiceRoutesDeps = {
-  links: VoiceLinks
-  runTurn: (grant: VoiceGrant, request: string) => Promise<string>
-  /** Read per call: the key never leaves this host, and is never logged. */
-  gptLive: () => { baseUrl: string; apiKey: string } | null
+  bridges: VoiceBridges
+  /** The runtime listener's port, which the extension dials on loopback; null while unknown. */
+  listenerPort: () => number | null
+  /** Asks the bot's chat to run `/urun-live bridge <url> <by>`; rejects when the chat refuses. */
+  startBridge: (botId: string, url: string, by: string) => Promise<void>
   admin: {
     /** Off until this host has a bearer to ask the admin panel about grants. */
     enabled: () => boolean
@@ -40,30 +36,15 @@ function pathOf(request: IncomingMessage): string {
   return new URL(request.url ?? '/', 'http://voice').pathname
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
+function parseStart(data: RawData, isBinary: boolean): z.infer<typeof StartFrame> | null {
+  if (isBinary) {
+    return null
   }
-}
-
-/** The body as text; '' when it runs past the admin limit or the request fails. */
-function readBody(request: IncomingMessage): Promise<string> {
-  const { promise, resolve } = Promise.withResolvers<string>()
-  let body = ''
-  request.setEncoding('utf8')
-  request.on('data', (chunk: string) => {
-    body += chunk
-    if (body.length > MAX_ADMIN_BODY_BYTES) {
-      request.destroy()
-    }
-  })
-  const settle = () => resolve(body.length > MAX_ADMIN_BODY_BYTES ? '' : body)
-  request.on('end', settle)
-  request.on('close', settle)
-  request.on('error', settle)
-  return promise
+  try {
+    return StartFrame.safeParse(JSON.parse(String(data))).data ?? null
+  } catch {
+    return null
+  }
 }
 
 function json(response: ServerResponse, status: number, body: unknown, headers = {}): void {
@@ -73,6 +54,39 @@ function json(response: ServerResponse, status: number, body: unknown, headers =
     ...headers
   })
   response.end(JSON.stringify(body))
+}
+
+function refuseUpgrade(socket: Duplex, status: string): void {
+  socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+  socket.destroy()
+}
+
+/** The browser's first frame, or null when it is not a start frame or does not come in time. */
+function firstFrame(ws: WebSocket): Promise<z.infer<typeof StartFrame> | null> {
+  const { promise, resolve } = Promise.withResolvers<z.infer<typeof StartFrame> | null>()
+  const timer = setTimeout(() => resolve(null), START_TIMEOUT_MS)
+  const onClose = (): void => resolve(null)
+  ws.once('message', (data, isBinary) => resolve(parseStart(data, isBinary)))
+  ws.once('close', onClose)
+  return promise.finally(() => {
+    clearTimeout(timer)
+    ws.off('close', onClose)
+  })
+}
+
+/** Frames verbatim both ways; either side closing or failing closes the other. */
+function pipe(browser: WebSocket, bridge: WebSocket): void {
+  const forward = (from: WebSocket, to: WebSocket): void => {
+    from.on('message', (data, isBinary) => {
+      if (to.readyState === to.OPEN) {
+        to.send(data, { binary: isBinary })
+      }
+    })
+    from.on('close', () => to.close(1000))
+    from.on('error', () => to.terminate())
+  }
+  forward(browser, bridge)
+  forward(bridge, browser)
 }
 
 export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRoutes {
@@ -85,7 +99,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
     const cors = {
       'Access-Control-Allow-Origin': deps.admin.origin(),
       'Access-Control-Allow-Headers': 'authorization, content-type',
-      'Access-Control-Allow-Methods': 'GET, POST',
+      'Access-Control-Allow-Methods': 'GET',
       // The panel is a public site and this host a tailnet (private) address.
       'Access-Control-Allow-Private-Network': 'true',
       Vary: 'Origin'
@@ -105,117 +119,103 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
     path: string,
     cors: Record<string, string>
   ): Promise<void> => {
-    const body = readBody(request)
     const grant = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? ''
     const by = await deps.admin.verify(grant)
     if (!by) {
       json(response, 401, { error: 'unauthorized' }, cors)
       return
     }
-    if (path === '/voice/admin/bots' && request.method === 'GET') {
-      json(response, 200, { bots: deps.admin.bots() }, cors)
-      return
-    }
-    if (path !== '/voice/admin/links' || request.method !== 'POST') {
+    if (path !== '/voice/admin/bots' || request.method !== 'GET') {
       json(response, 404, { error: 'not_found' }, cors)
       return
     }
-    const botId = LinkBody.safeParse(parseJson(await body)).data?.botId
-    const bot = deps.admin.bots().find((entry) => entry.id === botId)
-    if (!bot) {
-      json(response, 404, { error: 'bot_not_found' }, cors)
-      return
-    }
-    const { token, expiresAt } = deps.links.mint({
-      botName: bot.name,
-      target: { kind: 'chat', botId: bot.id, by }
-    })
-    json(response, 200, { path: `/voice/${token}`, expiresAt }, cors)
+    json(response, 200, { bots: deps.admin.bots() }, cors)
   }
 
   const request = (request: IncomingMessage, response: ServerResponse): boolean => {
     const path = pathOf(request)
-    if (path.startsWith('/voice/admin/')) {
-      return admin(request, response, path)
-    }
-    const token = PAGE_PATH.exec(path)?.[1]
-    if (!token || request.method !== 'GET') {
-      return false
-    }
-    const peeked = deps.links.peek(token)
-    if ('refused' in peeked) {
-      response.writeHead(410, VOICE_PAGE_HEADERS)
-      response.end(
-        voiceRefusedPage(peeked.refused === 'used' ? 'was already used' : `is ${peeked.refused}`)
-      )
-      return true
-    }
-    const url = new URL(request.url ?? '/', 'http://voice')
-    response.writeHead(200, VOICE_PAGE_HEADERS)
-    response.end(voicePage(peeked.grant.botName, voiceVideoMode(url.searchParams.get('video'))))
-    return true
+    return path.startsWith('/voice/admin/') ? admin(request, response, path) : false
   }
 
-  const run = async (ws: WebSocket, grant: VoiceGrant): Promise<void> => {
-    const notify = (notice: object): void => {
+  const call = async (ws: WebSocket): Promise<void> => {
+    // Mic audio may arrive before the bridge is up; until then it is dropped.
+    ws.on('error', () => ws.terminate())
+    const send = (frame: object): void => {
       if (ws.readyState === ws.OPEN) {
-        ws.send(JSON.stringify(notice))
+        ws.send(JSON.stringify(frame))
       }
     }
-    const live = deps.gptLive()
-    if (!live) {
-      notify({ type: 'ended', reason: 'voice is not set up on this host (no uRun API key)' })
-      ws.close(1011)
+    const end = (reason: string): void => {
+      send({ type: 'ended', reason })
+      ws.close(1000)
+    }
+    const start = await firstFrame(ws)
+    if (!start) {
+      end('expected a start frame within 10 s')
       return
     }
-    let call: VoiceCall
+    const by = await deps.admin.verify(start.grant)
+    if (!by) {
+      end('the admin panel did not accept this grant')
+      return
+    }
+    const bot = deps.admin.bots().find((entry) => entry.id === start.botId)
+    if (!bot) {
+      end('no such bot on this Orca')
+      return
+    }
+    const port = deps.listenerPort()
+    if (port === null) {
+      end('this Orca does not know its listener port')
+      return
+    }
+    const bridge = deps.bridges.mint()
+    ws.once('close', bridge.cancel)
+    send({ type: 'status', text: `calling ${bot.name}…` })
     try {
-      call = await VoiceCall.start({
-        botName: grant.botName,
-        connect: (options) => connectGptLive({ ...options, ...live }),
-        runTurn: (text) => deps.runTurn(grant, text),
-        sendAudio: (pcm) => {
-          if (ws.readyState === ws.OPEN) {
-            ws.send(pcm)
-          }
-        },
-        notify: (notice) => {
-          notify(notice)
-          if (notice.type === 'ended') {
-            ws.close(1000)
-          }
-        }
-      })
+      await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
     } catch (error) {
-      notify({ type: 'ended', reason: error instanceof Error ? error.message : String(error) })
-      ws.close(1011)
+      bridge.cancel()
+      end(error instanceof Error ? error.message : String(error))
+      return
+    }
+    send({ type: 'status', text: `waiting for ${bot.name} to join` })
+    const peer = await bridge.paired
+    ws.off('close', bridge.cancel)
+    if (!peer) {
+      end(`${bot.name} did not join the call within 30 s`)
       return
     }
     if (ws.readyState !== ws.OPEN) {
-      call.end('hung up')
+      peer.close(1000)
       return
     }
-    ws.on('message', (data, isBinary) => {
-      // Default binaryType: a whole frame as one Buffer.
-      if (isBinary && Buffer.isBuffer(data)) {
-        call.audio(data)
-      }
-    })
-    ws.on('close', () => call.end('hung up'))
-    notify({ type: 'ready' })
+    pipe(ws, peer)
   }
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): boolean => {
-    const token = SOCKET_PATH.exec(pathOf(request))?.[1]
-    if (!token) {
-      return false
-    }
-    const claimed = deps.links.claim(token)
-    if ('refused' in claimed) {
-      socket.end(`HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+    const path = pathOf(request)
+    if (path.startsWith(VOICE_BRIDGE_PATH_PREFIX)) {
+      const pair = deps.bridges.claim(request)
+      if (!pair) {
+        refuseUpgrade(socket, '404 Not Found')
+        return true
+      }
+      sockets.handleUpgrade(request, socket, head, pair)
       return true
     }
-    sockets.handleUpgrade(request, socket, head, (ws) => void run(ws, claimed.grant))
+    if (path !== CALL_PATH) {
+      return false
+    }
+    if (!deps.admin.enabled()) {
+      refuseUpgrade(socket, '410 Gone')
+      return true
+    }
+    if (request.headers.origin !== deps.admin.origin()) {
+      refuseUpgrade(socket, '403 Forbidden')
+      return true
+    }
+    sockets.handleUpgrade(request, socket, head, (ws) => void call(ws))
     return true
   }
 

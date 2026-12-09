@@ -1,24 +1,19 @@
-// This host's voice links and where its page is reached; the routes and the minting share them.
+// This host's voice call bridge and the admin panel it answers to; the routes and the voice link share them.
 import { readFileSync } from 'node:fs'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
-import type { BotRequestAsker } from '../../shared/bots/bot-acts-for'
-import type { ConversationKey } from '../external-conversations/external-conversation-types'
-import { GPT_LIVE_DEFAULT_BASE_URL } from './gpt-live-protocol'
 import { verifyVoiceAdminGrant } from './voice-admin-grant'
-import { VoiceLinks, type VoiceGrant } from './voice-links'
+import { VoiceBridges } from './voice-bridge'
 import { createVoiceRoutes } from './voice-routes'
 
-const links = new VoiceLinks()
-let listenerOrigin: string | null = null
+let listenerPort: number | null = null
+// Mounted on the surface pod, so admin works there without setting the env.
+const ADMIN_TOKEN_DEFAULT_FILE = '/etc/orca/agent-credentials/admin-bot-token'
 
-/** A secret file named by env, read per call so a rotated file needs no restart; '' when unset
- *  or unreadable. */
-function secretFile(env: string): string {
-  const path = process.env[env]
-  if (!path) {
-    return ''
-  }
+/** A secret file named by env (else `fallback`), read per call so a rotated file needs no restart;
+ *  '' when unreadable. */
+function secretFile(env: string, fallback: string): string {
+  const path = process.env[env] || fallback
   try {
     return readFileSync(path, 'utf8').trim()
   } catch {
@@ -30,85 +25,43 @@ function adminOrigin(): string {
   return process.env.ORCA_VOICE_ADMIN_ORIGIN || 'https://admin.urun.sh'
 }
 
+function adminBotToken(): string {
+  return secretFile('ORCA_VOICE_ADMIN_TOKEN_FILE', ADMIN_TOKEN_DEFAULT_FILE)
+}
+
 export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransportRoutes {
   return createVoiceRoutes({
-    links,
-    // Loaded on the first spoken request: the runtime listener starts without the chat machinery.
-    runTurn: async (grant, request) =>
-      (await import('./voice-bot-turns')).runVoiceTurn(runtime, grant, request),
-    gptLive: () => {
-      const apiKey = secretFile('ORCA_VOICE_API_KEY_FILE')
-      return apiKey
-        ? { apiKey, baseUrl: process.env.ORCA_VOICE_LIVE_URL || GPT_LIVE_DEFAULT_BASE_URL }
-        : null
+    bridges: new VoiceBridges(),
+    listenerPort: () => listenerPort,
+    startBridge: async (botId, url, by) => {
+      // Loaded on the first call: the runtime listener starts without the chat machinery.
+      const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
+        import('../bots/bot-chat-session'),
+        import('../bots/bot-automation-sessions')
+      ])
+      const text = `/urun-live bridge ${url} ${by}`
+      // 'now': a busy bot still takes the call at once instead of after its running turn.
+      const chats = runtimeBotChats(runtime)
+      chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now'))
     },
     admin: {
-      enabled: () => Boolean(process.env.ORCA_VOICE_ADMIN_TOKEN_FILE),
+      enabled: () => Boolean(adminBotToken()),
       verify: (grant) =>
-        verifyVoiceAdminGrant(
-          { origin: adminOrigin(), botToken: secretFile('ORCA_VOICE_ADMIN_TOKEN_FILE') },
-          grant
-        ),
+        verifyVoiceAdminGrant({ origin: adminOrigin(), botToken: adminBotToken() }, grant),
       origin: adminOrigin,
       bots: () => runtime.bots.list().map((bot) => ({ id: bot.id, name: bot.name }))
     }
   })
 }
 
-/** The runtime listener's own address, for links when ORCA_VOICE_URL names no public one. */
+/** The runtime listener's port, which the bot's urun-live extension dials on loopback. */
 export function setVoiceListener(wsEndpoint: string | null): void {
-  if (!wsEndpoint) {
-    listenerOrigin = null
-    return
-  }
-  const url = new URL(wsEndpoint)
-  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
-  if (url.hostname === '0.0.0.0' || url.hostname === '[::]') {
-    url.hostname = '127.0.0.1'
-  }
-  listenerOrigin = url.origin
+  listenerPort = wsEndpoint ? Number(new URL(wsEndpoint).port) || null : null
 }
 
-/** The one person a Slack turn answers, as the asker every spoken request then carries. */
-export function voiceConversationGrant(
-  botName: string,
-  sessionId: string,
-  conversation: ConversationKey | null,
-  askedBy: readonly BotRequestAsker[]
-): VoiceGrant | string {
-  if (!conversation || conversation.source !== 'slack') {
-    return 'Voice links open only from a Slack thread someone messaged you in.'
-  }
-  const [person, ...others] = askedBy
-  if (!person || others.length > 0 || person.kind !== 'person' || person.source !== 'slack') {
-    return 'Voice links are for one person: this turn answers no single Slack person.'
-  }
-  const channel = conversation.externalId.split(':')[1]
-  if (!person.role || !person.placeKind || !channel) {
-    return 'Voice links need to know who asked and where; this turn does not say.'
-  }
-  return {
-    botName,
-    target: {
-      kind: 'conversation',
-      sessionId,
-      conversation,
-      asker: {
-        userId: person.userId,
-        ...(person.name ? { name: person.name } : {}),
-        role: person.role,
-        place: { kind: person.placeKind, id: channel },
-        context: []
-      }
-    }
-  }
-}
-
-export function mintVoiceLink(grant: VoiceGrant): { url: string; expiresAt: number } {
-  const origin = process.env.ORCA_VOICE_URL || listenerOrigin
-  if (!origin) {
-    throw new Error('voice_unavailable: this Orca serves no network listener for the voice page')
-  }
-  const { token, expiresAt } = links.mint(grant)
-  return { url: new URL(`/voice/${token}`, origin).toString(), expiresAt }
+/** The admin.urun.sh Talk page for a bot; the call there runs in the bot's own chat. */
+export function voiceTalkUrl(botId: string): string {
+  const url = new URL('/talk', adminOrigin())
+  url.searchParams.set('bot', botId)
+  return url.toString()
 }
