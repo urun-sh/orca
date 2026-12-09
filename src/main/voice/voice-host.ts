@@ -44,6 +44,19 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
       const chats = runtimeBotChats(runtime)
       chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now'))
     },
+    restartAgent: async (botId) => {
+      // Lazy for the same reason as startBridge's.
+      const { runtimeBotChats, requireStructuredHost } = await import('../bots/bot-chat-session')
+      const host = await requireStructuredHost(runtime)
+      let stopped = false
+      // A refused close throws; a busy chat refuses, so its running turn is never cut.
+      await runtimeBotChats(runtime)
+        .withChat(botId, (sessionId) =>
+          host.close(sessionId, 'evict', (work) => (stopped = work.state !== 'busy'))
+        )
+        .catch(() => {})
+      return stopped
+    },
     admin: {
       enabled: () => Boolean(adminBotToken()),
       verify: (grant) =>
