@@ -69,6 +69,7 @@ describe('call transcripts', () => {
           extension.close(1000)
         })
       },
+      setComputer: async () => {},
       restartAgent: async () => true,
       admin: {
         enabled: () => true,

@@ -8,6 +8,8 @@ export type VoiceDialDeps = {
   bridges: VoiceBridges
   /** Asks the bot's chat to run `/urun-live bridge <url> <by>`; rejects when the chat refuses. */
   startBridge: (botId: string, url: string, by: string) => Promise<void>
+  /** Types `/computer on|off` into the bot's chat; rejects when the chat refuses. */
+  setComputer: (botId: string, on: boolean) => Promise<void>
   /** Stops the bot chat's agent unless it is mid-turn, so the next bridge command starts one with
    *  the extensions on disk now; false when it was left running. */
   restartAgent: (botId: string) => Promise<boolean>
@@ -71,6 +73,33 @@ export function socketDialer(ws: WebSocket): VoiceDialer {
   }
 }
 
+/** Calls `set` each time the bot's `share` frames flip `computer`, and with false when the bot leg
+ *  closes while it was on (the caller hanging up closes it too). */
+function watchComputer(peer: WebSocket, set: (on: boolean) => void): void {
+  let on = false
+  peer.on('message', (data, isBinary) => {
+    if (isBinary) {
+      return
+    }
+    let frame: { type?: unknown; computer?: unknown } | null = null
+    try {
+      frame = JSON.parse(String(data))
+    } catch {
+      return
+    }
+    if (frame?.type === 'share' && typeof frame.computer === 'boolean' && frame.computer !== on) {
+      on = frame.computer
+      set(on)
+    }
+  })
+  peer.once('close', () => {
+    if (on) {
+      on = false
+      set(false)
+    }
+  })
+}
+
 export async function dialBot(
   deps: VoiceDialDeps,
   call: { bot: { id: string; name: string }; by: string; port: number; label: string },
@@ -93,6 +122,12 @@ export async function dialBot(
     if (!peer) {
       return { failed: `${bot.name} did not join the call within 30 s`, retry: true }
     }
+    watchComputer(peer, (on) => {
+      deps.setComputer(bot.id, on).catch((error: unknown) => {
+        const state = on ? 'on' : 'off'
+        console.warn(`[voice] ${label}: could not turn computer use ${state}: ${String(error)}`)
+      })
+    })
     const failed = await liveStarted(peer, dialer)
     return failed === null ? { peer } : { failed, retry: true }
   }

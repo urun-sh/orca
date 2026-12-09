@@ -46,6 +46,16 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
       const chats = runtimeBotChats(runtime)
       chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now'))
     },
+    setComputer: async (botId, on) => {
+      // Lazy for the same reason as startBridge's.
+      const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
+        import('../bots/bot-chat-session'),
+        import('../bots/bot-automation-sessions')
+      ])
+      const text = `/computer ${on ? 'on' : 'off'}`
+      const chats = runtimeBotChats(runtime)
+      chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now'))
+    },
     restartAgent: async (botId) => {
       // Lazy for the same reason as startBridge's.
       const { runtimeBotChats, requireStructuredHost } = await import('../bots/bot-chat-session')

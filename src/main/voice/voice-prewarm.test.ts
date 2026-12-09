@@ -31,6 +31,7 @@ describe('warm calls', () => {
           }
         })
       },
+      setComputer: async () => {},
       restartAgent: async () => true,
       admin: {
         enabled: () => true,
