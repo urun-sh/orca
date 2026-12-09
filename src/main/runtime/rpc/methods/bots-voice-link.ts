@@ -1,7 +1,7 @@
 // `orca bot voice-link`: a call link where someone talks to this bot by voice, its call already dialing.
 import { randomUUID } from 'node:crypto'
 import { BotVoiceLink } from '../../../../shared/rpc-contract/bots-voice-link-params'
-import { cloudConversation } from '../../../../shared/connectors/connector-cloud-contract'
+import { slackThreadOfRef } from '../../../external-conversations/external-conversation-leave-eligibility'
 import { botOfSession } from '../../../bots/bot-session-tabs'
 import { postConnectorAction } from '../../../connector-cloud/connector-actions'
 import { slackActionArgs } from '../../../connector-cloud/connector-slack-text'
@@ -20,8 +20,10 @@ function threadTranscript(
   sessionId: string
 ): VoiceTranscriptPost | undefined {
   const target = runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(sessionId))
-  const conversation = target?.key.source === 'slack' ? cloudConversation(target.key) : null
-  if (!conversation) {
+  // A Slack conversation's id is `T:C:thread:UBOT`; its thread's ref is `slack:T:C:thread`.
+  const thread =
+    target?.key.source === 'slack' ? `slack:${target.key.externalId.split(':', 3).join(':')}` : null
+  if (!thread || !slackThreadOfRef(thread)) {
     return undefined
   }
   return async (text) => {
@@ -29,14 +31,15 @@ function threadTranscript(
     if (!cloud) {
       throw new Error('this Orca is not connected to Orca Cloud')
     }
-    // A reply goes to the conversation it names; the cloud refuses a post without a place.
+    // A post naming the thread, outside its conversation: the cloud sends a post or reply in the
+    // conversation back to `orca bot reply`, whose turn has ended by now.
     const answer = await postConnectorAction(
       cloud,
       {
         botId,
-        verb: 'reply',
-        args: slackActionArgs({ text, postId: randomUUID() }),
-        conversation
+        verb: 'post',
+        ref: thread,
+        args: slackActionArgs({ text, postId: randomUUID() })
       },
       AbortSignal.timeout(TRANSCRIPT_POST_TIMEOUT_MS)
     )
@@ -45,10 +48,9 @@ function threadTranscript(
         answer.ok ? answer.value.message : (answer.error ?? `HTTP ${answer.status ?? 'none'}`)
       )
     }
-    const { url } = answer.value.result
-    console.warn(
-      `[voice] posted a call transcript to its thread: ${typeof url === 'string' ? url : '(no link)'}`
-    )
+    const { url, target: posted } = answer.value.result
+    const link = typeof url === 'string' ? url : JSON.stringify(posted ?? null)
+    console.warn(`[voice] posted a call transcript to its thread: ${link}`)
   }
 }
 
