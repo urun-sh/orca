@@ -1,6 +1,6 @@
 // The admin.urun.sh Talk page's call socket, the bot's bridge back into it, and the panel's bot list,
 // served on the runtime's own listener (the call itself runs in the bot's omp, via urun-live).
-//   WS   /voice/call                the browser: admin Origin, then {type:'start',grant,botId,warmId?}
+//   WS   /voice/call                the browser: admin Origin, then {type:'start',grant,botId,warmId?,rtc?}
 //   WS   /voice/bridge/<token>      the bot's urun-live extension, direct loopback only, token once
 //   GET  /voice/admin/bots          admin grant: the bots here
 //   POST /voice/prewarm             {botId}: dial the bot now; a start frame picks it up by warmId
@@ -12,6 +12,7 @@ import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websock
 import type { VoiceGrant } from './voice-admin-grant'
 import { VOICE_BRIDGE_PATH_PREFIX } from './voice-bridge'
 import { keepAlive, watchLiveCall } from './voice-call-liveness'
+import { openVoiceRtcLeg, pipeCall } from './voice-call-media'
 import { VoiceCallThreads, type VoiceTranscriptPost } from './voice-call-transcript'
 import { dialBot, socketDialer, type VoiceDialDeps, type VoiceDialResult } from './voice-dial'
 import { VOICE_WARM_TTL_MS, VoiceWarms } from './voice-prewarm'
@@ -26,7 +27,9 @@ const StartFrame = z.object({
   type: z.literal('start'),
   grant: z.string(),
   botId: z.string(),
-  warmId: z.string().optional()
+  warmId: z.string().optional(),
+  /** The page can take the call's media over WebRTC. */
+  rtc: z.boolean().optional()
 })
 const PrewarmBody = z.object({ botId: z.string().min(1) })
 
@@ -116,21 +119,6 @@ function firstFrame(ws: WebSocket): Promise<z.infer<typeof StartFrame> | null> {
     clearTimeout(timer)
     ws.off('close', onClose)
   })
-}
-
-/** Frames verbatim both ways; either side closing or failing closes the other. */
-function pipe(browser: WebSocket, bridge: WebSocket): void {
-  const forward = (from: WebSocket, to: WebSocket): void => {
-    from.on('message', (data, isBinary) => {
-      if (to.readyState === to.OPEN) {
-        to.send(data, { binary: isBinary })
-      }
-    })
-    from.on('close', () => to.close(1000))
-    from.on('error', () => to.terminate())
-  }
-  forward(browser, bridge)
-  forward(bridge, browser)
 }
 
 export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
@@ -250,6 +238,8 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
       return
     }
     label = `call to ${bot.name} by ${verified.by}`
+    // ICE and DTLS settle while the bot dials.
+    const rtcLeg = start.rtc ? openVoiceRtcLeg(ws, label) : Promise.resolve(null)
     const port = deps.listenerPort()
     if (port === null) {
       end('this Orca does not know its listener port')
@@ -292,7 +282,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     console.warn(`[voice] ${label} live after ${liveAt - openedAt} ms`)
     watchLiveCall({ label, botName: bot.name, liveAt }, ws, joined.peer)
     threads.attach(start.grant, joined.peer, { label, by: verified.by, botName: bot.name })
-    pipe(ws, joined.peer)
+    pipeCall(ws, joined.peer, await rtcLeg)
   }
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): boolean => {

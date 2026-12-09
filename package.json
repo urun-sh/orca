@@ -243,6 +243,7 @@
     "jsonc-parser": "^3.3.1",
     "mime-types": "3.0.2",
     "node-pty": "^1.1.0",
+    "opusscript": "0.1.1",
     "posthog-node": "^5.52.5",
     "proper-lockfile": "4.1.2",
     "qrcode": "^1.5.4",
@@ -255,6 +256,7 @@
     "stream-json": "3.7.0",
     "tldts": "7.4.19",
     "tweetnacl": "^1.0.3",
+    "werift": "0.29.3",
     "ws": "^8.22.0",
     "yaml": "^2.9.1",
     "zod": "~4.6.7"
