@@ -12,8 +12,9 @@ import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websock
 import type { VoiceGrant } from './voice-admin-grant'
 import { VOICE_BRIDGE_PATH_PREFIX } from './voice-bridge'
 import { keepAlive, watchLiveCall } from './voice-call-liveness'
+import { VoiceCallThreads, type VoiceTranscriptPost } from './voice-call-transcript'
 import { dialBot, socketDialer, type VoiceDialDeps, type VoiceDialResult } from './voice-dial'
-import { VoiceWarms } from './voice-prewarm'
+import { VOICE_WARM_TTL_MS, VoiceWarms } from './voice-prewarm'
 
 // 1 s of 24 kHz PCM16 is 48 KB; the page sends ~100 ms frames.
 const VOICE_MAX_FRAME_BYTES = 256 * 1024
@@ -53,6 +54,8 @@ export type VoicePrewarmAnswer =
 export type VoiceRoutes = WebSocketTransportRoutes & {
   /** POST /voice/prewarm's work, also run in-process for a bot's own call link. */
   prewarm: (grant: string, botId: string) => Promise<VoicePrewarmAnswer>
+  /** Where the call a link's grant picks up posts its words: the thread the link was asked from. */
+  transcriptTo: (grant: string, post: VoiceTranscriptPost) => void
 }
 
 function pathOf(request: IncomingMessage): string {
@@ -133,6 +136,7 @@ function pipe(browser: WebSocket, bridge: WebSocket): void {
 export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: VOICE_MAX_FRAME_BYTES })
   const warms = deps.warms ?? new VoiceWarms()
+  const threads = new VoiceCallThreads(VOICE_WARM_TTL_MS)
 
   const panel = (request: IncomingMessage, response: ServerResponse, path: string): boolean => {
     if (!deps.admin.enabled()) {
@@ -287,6 +291,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     const liveAt = Date.now()
     console.warn(`[voice] ${label} live after ${liveAt - openedAt} ms`)
     watchLiveCall({ label, botName: bot.name, liveAt }, ws, joined.peer)
+    threads.attach(start.grant, joined.peer, { label, by: verified.by, botName: bot.name })
     pipe(ws, joined.peer)
   }
 
@@ -320,6 +325,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     request,
     upgrade,
     prewarm,
+    transcriptTo: (grant, post) => threads.hold(grant, post),
     close: () => {
       warms.close()
       for (const ws of sockets.clients) {

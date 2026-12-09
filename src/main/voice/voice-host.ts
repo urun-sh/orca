@@ -4,6 +4,7 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
 import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
 import { VoiceBridges } from './voice-bridge'
+import type { VoiceTranscriptPost } from './voice-call-transcript'
 import { createVoiceRoutes, type VoiceRoutes } from './voice-routes'
 
 let listenerPort: number | null = null
@@ -74,10 +75,12 @@ export function setVoiceListener(wsEndpoint: string | null): void {
   listenerPort = wsEndpoint ? Number(new URL(wsEndpoint).port) || null : null
 }
 
-/** A call link for one bot, its call already dialing: the panel's page URL with the warm call's id. */
+/** A call link for one bot, its call already dialing: the panel's page URL with the warm call's id.
+ *  `transcriptTo` gets the call's words once the link's call starts. */
 export async function voiceCallLink(
   bot: { id: string; name: string },
-  user: string
+  user: string,
+  transcriptTo?: VoiceTranscriptPost
 ): Promise<{ url: string; expiresAt: string }> {
   if (!routes) {
     throw new Error('voice calls are not served on this Orca yet')
@@ -87,6 +90,9 @@ export async function voiceCallLink(
   const warm = await routes.prewarm(link.grant, bot.id)
   if (warm.status !== 202) {
     throw new Error(`could not dial ${bot.name} ahead of the call: ${warm.body.error}`)
+  }
+  if (transcriptTo) {
+    routes.transcriptTo(link.grant, transcriptTo)
   }
   const url = new URL(link.url)
   url.searchParams.set('w', warm.body.warmId)
