@@ -4,6 +4,7 @@ import type { Socket } from 'node:net'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { RpcTransport } from '../../transport'
 import { answerWithoutWebClient, createStaticWebClientHandler } from './static-web-client-handler'
+import { routedRequestListener, type WebSocketTransportRoutes } from './ws-transport-routes'
 import {
   attachNodeWebSocketLifecycle,
   clearNodeWebSocketPreAuthTimer,
@@ -55,6 +56,8 @@ export type WebSocketTransportOptions = {
   requirePinnedPort?: boolean
   // Deterministic rungs precede port 0 to keep fallbacks stable across reboots.
   fallbackLadder?: readonly number[]
+  // Pages and sockets served beside the runtime's own (the voice page).
+  routes?: WebSocketTransportRoutes
 }
 
 export class WebSocketTransport implements RpcTransport {
@@ -68,6 +71,7 @@ export class WebSocketTransport implements RpcTransport {
   private readonly preferPinnedPort: boolean
   private readonly requirePinnedPort: boolean
   private readonly fallbackLadder: readonly number[]
+  private readonly routes: WebSocketTransportRoutes | undefined
   private persistedFallbackBindFailed = false
   private httpServer: HttpServer | null = null
   private wss: WebSocketServer | null = null
@@ -96,7 +100,8 @@ export class WebSocketTransport implements RpcTransport {
     fallbackPort,
     preferPinnedPort,
     requirePinnedPort,
-    fallbackLadder
+    fallbackLadder,
+    routes
   }: WebSocketTransportOptions) {
     this.host = host
     this.port = port
@@ -112,6 +117,7 @@ export class WebSocketTransport implements RpcTransport {
     this.preferPinnedPort = preferPinnedPort === true
     this.requirePinnedPort = requirePinnedPort === true
     this.fallbackLadder = fallbackLadder ?? []
+    this.routes = routes
   }
 
   // True when the persisted fallback was tried and refused, so the caller can drop it.
@@ -223,7 +229,10 @@ export class WebSocketTransport implements RpcTransport {
     await assertPortNotShadowingListener(this.host, port)
     // Without an HTTP request listener, plain HTTP hangs instead of receiving 404 (#30100).
     const httpServer = createHttpServer(
-      this.staticRoot ? createStaticWebClientHandler(this.staticRoot) : answerWithoutWebClient
+      routedRequestListener(
+        this.routes,
+        this.staticRoot ? createStaticWebClientHandler(this.staticRoot) : answerWithoutWebClient
+      )
     )
 
     await new Promise<void>((resolve, reject) => {
@@ -246,8 +255,14 @@ export class WebSocketTransport implements RpcTransport {
     })
 
     const wss = new WebSocketServer({
-      server: httpServer,
+      noServer: true,
       maxPayload: WEBSOCKET_TRANSPORT_MAX_MESSAGE_BYTES
+    })
+    httpServer.on('upgrade', (request, socket, head) => {
+      if (this.routes?.upgrade(request, socket, head)) {
+        return
+      }
+      wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request))
     })
 
     wss.on('connection', (ws, request) => {
@@ -274,6 +289,7 @@ export class WebSocketTransport implements RpcTransport {
     this.httpServer = null
     const releaseTunnelReservation = this.releaseTunnelReservation
     this.releaseTunnelReservation = () => {}
+    this.routes?.close()
     try {
       await stopNodeWebSocketTransport({
         wss,
