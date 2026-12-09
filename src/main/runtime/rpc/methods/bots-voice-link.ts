@@ -29,11 +29,12 @@ function threadTranscript(
     if (!cloud) {
       throw new Error('this Orca is not connected to Orca Cloud')
     }
+    // A reply goes to the conversation it names; the cloud refuses a post without a place.
     const answer = await postConnectorAction(
       cloud,
       {
         botId,
-        verb: 'post',
+        verb: 'reply',
         args: slackActionArgs({ text, postId: randomUUID() }),
         conversation
       },
@@ -44,6 +45,10 @@ function threadTranscript(
         answer.ok ? answer.value.message : (answer.error ?? `HTTP ${answer.status ?? 'none'}`)
       )
     }
+    const { url } = answer.value.result
+    console.warn(
+      `[voice] posted a call transcript to its thread: ${typeof url === 'string' ? url : '(no link)'}`
+    )
   }
 }
 
