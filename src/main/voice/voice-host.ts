@@ -5,6 +5,7 @@ import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websock
 import type { BotRequestAsker } from '../../shared/bots/bot-acts-for'
 import type { ConversationKey } from '../external-conversations/external-conversation-types'
 import { GPT_LIVE_DEFAULT_BASE_URL } from './gpt-live-protocol'
+import { verifyVoiceAdminGrant } from './voice-admin-grant'
 import { VoiceLinks, type VoiceGrant } from './voice-links'
 import { createVoiceRoutes } from './voice-routes'
 
@@ -25,6 +26,10 @@ function secretFile(env: string): string {
   }
 }
 
+function adminOrigin(): string {
+  return process.env.ORCA_VOICE_ADMIN_ORIGIN || 'https://admin.urun.sh'
+}
+
 export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransportRoutes {
   return createVoiceRoutes({
     links,
@@ -38,8 +43,13 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
         : null
     },
     admin: {
-      secret: () => secretFile('ORCA_VOICE_ADMIN_SECRET_FILE'),
-      origin: () => process.env.ORCA_VOICE_ADMIN_ORIGIN || 'https://admin.urun.sh',
+      enabled: () => Boolean(process.env.ORCA_VOICE_ADMIN_TOKEN_FILE),
+      verify: (grant) =>
+        verifyVoiceAdminGrant(
+          { origin: adminOrigin(), botToken: secretFile('ORCA_VOICE_ADMIN_TOKEN_FILE') },
+          grant
+        ),
+      origin: adminOrigin,
       bots: () => runtime.bots.list().map((bot) => ({ id: bot.id, name: bot.name }))
     }
   })

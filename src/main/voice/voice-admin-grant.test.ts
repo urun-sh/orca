@@ -1,40 +1,40 @@
 import { describe, expect, it } from 'vitest'
-import { signVoiceAdminGrant, verifyVoiceAdminGrant } from './voice-admin-grant'
+import { verifyVoiceAdminGrant } from './voice-admin-grant'
 
-const secret = 's3cret-shared-with-admin'
-const now = 1_700_000_000_000
+function panel(answer: () => Promise<Response>) {
+  const calls: { url: string; init: RequestInit | undefined }[] = []
+  return {
+    calls,
+    panel: {
+      origin: 'https://admin.example',
+      botToken: 'bot-bearer',
+      fetch: (async (url: URL | RequestInfo, init?: RequestInit) => {
+        calls.push({ url: String(url), init })
+        return answer()
+      }) as typeof fetch
+    }
+  }
+}
 
 describe('verifyVoiceAdminGrant', () => {
-  it('opens only a live grant this host secret signed', () => {
-    const grant = signVoiceAdminGrant(secret, 'ana@urun.sh', now + 60_000)
-    expect(verifyVoiceAdminGrant(secret, grant, now)).toEqual({ by: 'ana@urun.sh' })
-
-    expect(verifyVoiceAdminGrant('other-secret', grant, now)).toBeNull()
-    expect(verifyVoiceAdminGrant('', grant, now)).toBeNull()
-    expect(verifyVoiceAdminGrant(secret, grant, now + 60_000)).toBeNull()
-    expect(
-      verifyVoiceAdminGrant(
-        secret,
-        signVoiceAdminGrant(secret, 'ana@urun.sh', now + 86_400_000),
-        now
-      )
-    ).toBeNull()
-
-    const [version, , mac] = grant.split('.')
-    const forged = Buffer.from(JSON.stringify({ by: 'mallory', exp: now + 60_000 })).toString(
-      'base64url'
-    )
-    expect(verifyVoiceAdminGrant(secret, `${version}.${forged}.${mac}`, now)).toBeNull()
-    expect(verifyVoiceAdminGrant(secret, `${grant}.extra`, now)).toBeNull()
-    expect(verifyVoiceAdminGrant(secret, 'garbage', now)).toBeNull()
+  it('admits whom the panel names, with this host bearer', async () => {
+    const { panel: p, calls } = panel(async () => Response.json({ by: 'ana@urun.sh' }))
+    expect(await verifyVoiceAdminGrant(p, 'v1.grant.sig')).toBe('ana@urun.sh')
+    expect(calls[0].url).toBe('https://admin.example/api/v1/talk/verify')
+    expect(new Headers(calls[0].init?.headers).get('authorization')).toBe('Bearer bot-bearer')
+    expect(calls[0].init?.body).toBe(JSON.stringify({ grant: 'v1.grant.sig' }))
   })
 
-  it('opens the grant the admin panel signs', () => {
-    // The same vector as platform codebase/admin-panel src/urun/__tests__/orcaTalkServer.test.ts.
-    const panelGrant =
-      'v1.eyJieSI6ImFuYUB1cnVuLnNoIiwiZXhwIjoxNzAwMDAwMzAwMDAwfQ.y7dVnKo39EPwmIFaCtMd9wEJC9fXW_z_cCoemleY-ZU'
-    expect(verifyVoiceAdminGrant('orca-voice-test-secret', panelGrant, now)).toEqual({
-      by: 'ana@urun.sh'
+  it('admits no one when the panel refuses, answers oddly, or cannot be reached', async () => {
+    const refused = panel(async () => Response.json({ error: 'no' }, { status: 401 }))
+    const odd = panel(async () => Response.json({ by: '' }))
+    const down = panel(async () => {
+      throw new Error('ECONNREFUSED')
     })
+    expect(await verifyVoiceAdminGrant(refused.panel, 'g')).toBeNull()
+    expect(await verifyVoiceAdminGrant(odd.panel, 'g')).toBeNull()
+    expect(await verifyVoiceAdminGrant(down.panel, 'g')).toBeNull()
+    expect(await verifyVoiceAdminGrant({ ...refused.panel, botToken: '' }, 'g')).toBeNull()
+    expect(refused.calls.length).toBe(1)
   })
 })

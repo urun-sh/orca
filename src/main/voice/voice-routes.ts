@@ -13,7 +13,6 @@ import { connectGptLive } from './gpt-live-connection'
 import { VoiceCall } from './voice-call'
 import type { VoiceGrant, VoiceLinks } from './voice-links'
 import { VOICE_PAGE_HEADERS, voicePage, voiceRefusedPage, voiceVideoMode } from './voice-page'
-import { verifyVoiceAdminGrant } from './voice-admin-grant'
 
 // 1 s of 24 kHz PCM16 is 48 KB; the page sends ~85 ms frames.
 const VOICE_MAX_FRAME_BYTES = 256 * 1024
@@ -28,8 +27,10 @@ export type VoiceRoutesDeps = {
   /** Read per call: the key never leaves this host, and is never logged. */
   gptLive: () => { baseUrl: string; apiKey: string } | null
   admin: {
-    /** Shared with the admin panel's server; empty turns the admin routes off. */
-    secret: () => string
+    /** Off until this host has a bearer to ask the admin panel about grants. */
+    enabled: () => boolean
+    /** Whom the admin panel says a grant names; null for no one. */
+    verify: (grant: string) => Promise<string | null>
     origin: () => string
     bots: () => { id: string; name: string }[]
   }
@@ -47,6 +48,24 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** The body as text; '' when it runs past the admin limit or the request fails. */
+function readBody(request: IncomingMessage): Promise<string> {
+  const { promise, resolve } = Promise.withResolvers<string>()
+  let body = ''
+  request.setEncoding('utf8')
+  request.on('data', (chunk: string) => {
+    body += chunk
+    if (body.length > MAX_ADMIN_BODY_BYTES) {
+      request.destroy()
+    }
+  })
+  const settle = () => resolve(body.length > MAX_ADMIN_BODY_BYTES ? '' : body)
+  request.on('end', settle)
+  request.on('close', settle)
+  request.on('error', settle)
+  return promise
+}
+
 function json(response: ServerResponse, status: number, body: unknown, headers = {}): void {
   response.writeHead(status, {
     'Content-Type': 'application/json',
@@ -60,8 +79,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
   const sockets = new WebSocketServer({ noServer: true, maxPayload: VOICE_MAX_FRAME_BYTES })
 
   const admin = (request: IncomingMessage, response: ServerResponse, path: string): boolean => {
-    const secret = deps.admin.secret()
-    if (!secret) {
+    if (!deps.admin.enabled()) {
       return false
     }
     const cors = {
@@ -77,42 +95,42 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): WebSocketTransportRout
       response.end()
       return true
     }
+    void answerAdmin(request, response, path, cors)
+    return true
+  }
+
+  const answerAdmin = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    path: string,
+    cors: Record<string, string>
+  ): Promise<void> => {
+    const body = readBody(request)
     const grant = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? ''
-    const by = verifyVoiceAdminGrant(secret, grant)?.by
+    const by = await deps.admin.verify(grant)
     if (!by) {
       json(response, 401, { error: 'unauthorized' }, cors)
-      return true
+      return
     }
     if (path === '/voice/admin/bots' && request.method === 'GET') {
       json(response, 200, { bots: deps.admin.bots() }, cors)
-      return true
+      return
     }
     if (path !== '/voice/admin/links' || request.method !== 'POST') {
       json(response, 404, { error: 'not_found' }, cors)
-      return true
+      return
     }
-    let body = ''
-    request.setEncoding('utf8')
-    request.on('data', (chunk: string) => {
-      body += chunk
-      if (body.length > MAX_ADMIN_BODY_BYTES) {
-        request.destroy()
-      }
+    const botId = LinkBody.safeParse(parseJson(await body)).data?.botId
+    const bot = deps.admin.bots().find((entry) => entry.id === botId)
+    if (!bot) {
+      json(response, 404, { error: 'bot_not_found' }, cors)
+      return
+    }
+    const { token, expiresAt } = deps.links.mint({
+      botName: bot.name,
+      target: { kind: 'chat', botId: bot.id, by }
     })
-    request.on('end', () => {
-      const botId = LinkBody.safeParse(parseJson(body)).data?.botId
-      const bot = deps.admin.bots().find((entry) => entry.id === botId)
-      if (!bot) {
-        json(response, 404, { error: 'bot_not_found' }, cors)
-        return
-      }
-      const { token, expiresAt } = deps.links.mint({
-        botName: bot.name,
-        target: { kind: 'chat', botId: bot.id, by }
-      })
-      json(response, 200, { path: `/voice/${token}`, expiresAt }, cors)
-    })
-    return true
+    json(response, 200, { path: `/voice/${token}`, expiresAt }, cors)
   }
 
   const request = (request: IncomingMessage, response: ServerResponse): boolean => {
