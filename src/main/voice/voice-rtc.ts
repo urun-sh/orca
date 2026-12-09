@@ -94,8 +94,9 @@ export class VoiceRtc {
     this.#encoder.encoderCTL(OPUS_SET_INBAND_FEC, 1)
     this.#encoder.encoderCTL(OPUS_SET_PACKET_LOSS_PERC, OPUS_EXPECTED_LOSS_PERCENT)
     this.#framer = new OpusFramer((frame) => this.#encoder.encode(frame, PCM_FRAME_SAMPLES))
-    this.#pc.addTransceiver(this.#voice, { direction: 'sendrecv' })
-    this.#pc.addTransceiver(this.#video, { direction: 'sendonly' })
+    // One stream id, so the browser lip-syncs the avatar's voice and video.
+    this.#pc.addTransceiver(this.#voice, { direction: 'sendrecv' }).sender.streamId = 'bot'
+    this.#pc.addTransceiver(this.#video, { direction: 'sendonly' }).sender.streamId = 'bot'
     this.#captions = this.#pc.createDataChannel('captions', { ordered: true })
     this.#pc.onTrack.subscribe((track) => {
       if (track.kind !== 'audio') {
