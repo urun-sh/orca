@@ -59,6 +59,7 @@ describe('voice bridge', () => {
       bridges,
       listenerPort: () => 6768,
       startBridge: async () => {},
+      endBridge: async () => {},
       restartAgent: async () => true,
       admin: {
         enabled: () => true,
@@ -110,6 +111,7 @@ describe('voice bridge', () => {
             )
           })
         },
+        endBridge: async () => {},
         restartAgent,
         admin: {
           enabled: () => true,
@@ -182,8 +184,8 @@ describe('voice bridge', () => {
     close()
   })
 
-  it('tells the caller why when the bot leg drops without its own ended', async () => {
-    const { browser, bot, close } = await liveCall()
+  it('tells the caller why when the bot leg drops without its own ended, and turns computer use off', async () => {
+    const { browser, bot, close, endedBridges } = await liveCall()
     const ended = new Promise<unknown>((resolve) =>
       browser.on('message', (data) => {
         const frame = JSON.parse(String(data))
@@ -197,6 +199,7 @@ describe('voice bridge', () => {
       type: 'ended',
       reason: "Ada's agent left the call (code 1011 boom)"
     })
+    await expect.poll(() => endedBridges).toEqual(['bot-1'])
     close()
   })
 })
@@ -205,6 +208,7 @@ describe('voice bridge', () => {
 async function liveCall() {
   let port = 0
   const extension = Promise.withResolvers<WsClient>()
+  const endedBridges: string[] = []
   const routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => port,
@@ -214,6 +218,9 @@ async function liveCall() {
         socket.send(JSON.stringify({ type: 'ready', sessionId: 's-1' }))
         extension.resolve(socket)
       })
+    },
+    endBridge: async (botId) => {
+      endedBridges.push(botId)
     },
     restartAgent: async () => true,
     admin: {
@@ -249,5 +256,5 @@ async function liveCall() {
     routes.close()
     server.close()
   }
-  return { browser, bot, close }
+  return { browser, bot, close, endedBridges }
 }

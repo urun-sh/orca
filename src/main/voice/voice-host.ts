@@ -41,10 +41,22 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
         import('../bots/bot-chat-session'),
         import('../bots/bot-automation-sessions')
       ])
-      const text = `/urun-live bridge ${url} ${by}`
       // 'now': a busy bot still takes the call at once instead of after its running turn.
       const chats = runtimeBotChats(runtime)
-      chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now'))
+      // omp's computer helpers drive the call's desktop (urun-live); endBridge turns them off.
+      chatThatTookIt(await chats.sendToChat(botId, '/computer on', undefined, undefined, 'now'))
+      chatThatTookIt(
+        await chats.sendToChat(botId, `/urun-live bridge ${url} ${by}`, undefined, undefined, 'now')
+      )
+    },
+    endBridge: async (botId) => {
+      // Lazy for the same reason as startBridge's.
+      const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
+        import('../bots/bot-chat-session'),
+        import('../bots/bot-automation-sessions')
+      ])
+      const chats = runtimeBotChats(runtime)
+      chatThatTookIt(await chats.sendToChat(botId, '/computer off', undefined, undefined, 'now'))
     },
     restartAgent: async (botId) => {
       // Lazy for the same reason as startBridge's.

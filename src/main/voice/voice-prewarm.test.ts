@@ -31,6 +31,7 @@ describe('warm calls', () => {
           }
         })
       },
+      endBridge: async () => {},
       restartAgent: async () => true,
       admin: {
         enabled: () => true,
