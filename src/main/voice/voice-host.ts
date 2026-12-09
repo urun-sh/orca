@@ -2,11 +2,12 @@
 import { readFileSync } from 'node:fs'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
-import { verifyVoiceAdminGrant } from './voice-admin-grant'
+import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
 import { VoiceBridges } from './voice-bridge'
-import { createVoiceRoutes } from './voice-routes'
+import { createVoiceRoutes, type VoiceRoutes } from './voice-routes'
 
 let listenerPort: number | null = null
+let routes: VoiceRoutes | null = null
 // Mounted on the surface pod, so admin works there without setting the env.
 const ADMIN_TOKEN_DEFAULT_FILE = '/etc/orca/agent-credentials/admin-bot-token'
 
@@ -30,7 +31,7 @@ function adminBotToken(): string {
 }
 
 export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransportRoutes {
-  return createVoiceRoutes({
+  routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,
     startBridge: async (botId, url, by) => {
@@ -59,12 +60,13 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
     },
     admin: {
       enabled: () => Boolean(adminBotToken()),
-      verify: (grant) =>
-        verifyVoiceAdminGrant({ origin: adminOrigin(), botToken: adminBotToken() }, grant),
+      verify: (grant, botId) =>
+        verifyVoiceAdminGrant({ origin: adminOrigin(), botToken: adminBotToken() }, grant, botId),
       origin: adminOrigin,
       bots: () => runtime.bots.list().map((bot) => ({ id: bot.id, name: bot.name }))
     }
   })
+  return routes
 }
 
 /** The runtime listener's port, which the bot's urun-live extension dials on loopback. */
@@ -72,9 +74,21 @@ export function setVoiceListener(wsEndpoint: string | null): void {
   listenerPort = wsEndpoint ? Number(new URL(wsEndpoint).port) || null : null
 }
 
-/** The admin.urun.sh Talk page for a bot; the call there runs in the bot's own chat. */
-export function voiceTalkUrl(botId: string): string {
-  const url = new URL('/talk', adminOrigin())
-  url.searchParams.set('bot', botId)
-  return url.toString()
+/** A call link for one bot, its call already dialing: the panel's page URL with the warm call's id. */
+export async function voiceCallLink(
+  bot: { id: string; name: string },
+  user: string
+): Promise<{ url: string; expiresAt: string }> {
+  if (!routes) {
+    throw new Error('voice calls are not served on this Orca yet')
+  }
+  const panel = { origin: adminOrigin(), botToken: adminBotToken() }
+  const link = await mintVoiceCallLink(panel, { botId: bot.id, botName: bot.name, user })
+  const warm = await routes.prewarm(link.grant, bot.id)
+  if (warm.status !== 202) {
+    throw new Error(`could not dial ${bot.name} ahead of the call: ${warm.body.error}`)
+  }
+  const url = new URL(link.url)
+  url.searchParams.set('w', warm.body.warmId)
+  return { url: url.toString(), expiresAt: warm.body.expiresAt }
 }

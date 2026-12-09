@@ -62,7 +62,7 @@ describe('voice bridge', () => {
       restartAgent: async () => true,
       admin: {
         enabled: () => true,
-        verify: async () => 'ana@urun.sh',
+        verify: async () => ({ by: 'ana@urun.sh', kind: 'admin' as const }),
         origin: () => 'https://admin.urun.sh',
         bots: () => [{ id: 'bot-1', name: 'Ada' }]
       }
@@ -113,7 +113,7 @@ describe('voice bridge', () => {
         restartAgent,
         admin: {
           enabled: () => true,
-          verify: async () => 'ana@urun.sh',
+          verify: async () => ({ by: 'ana@urun.sh', kind: 'admin' as const }),
           origin: () => 'https://admin.urun.sh',
           bots: () => [{ id: 'bot-1', name: 'Ada' }]
         }
@@ -218,7 +218,7 @@ async function liveCall() {
     restartAgent: async () => true,
     admin: {
       enabled: () => true,
-      verify: async () => 'ana@urun.sh',
+      verify: async () => ({ by: 'ana@urun.sh', kind: 'admin' as const }),
       origin: () => 'https://admin.urun.sh',
       bots: () => [{ id: 'bot-1', name: 'Ada' }]
     },

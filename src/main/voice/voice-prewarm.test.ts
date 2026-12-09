@@ -1,0 +1,100 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { WebSocket as WsClient } from 'ws'
+import { describe, expect, it } from 'vitest'
+import { VoiceBridges } from './voice-bridge'
+import { createVoiceRoutes } from './voice-routes'
+
+type Frame = { type: string; reason?: string; sessionId?: string }
+
+describe('warm calls', () => {
+  it('dial before pickup, attach once, and never cold-start or rewarm a call link', async () => {
+    let port = 0
+    const starts: string[] = []
+    const routes = createVoiceRoutes({
+      bridges: new VoiceBridges(),
+      listenerPort: () => port,
+      startBridge: async (_botId, url) => {
+        starts.push(url)
+        const extension = new WsClient(url)
+        extension.on('open', () =>
+          extension.send(JSON.stringify({ type: 'ready', sessionId: `s-${starts.length}` }))
+        )
+      },
+      restartAgent: async () => true,
+      admin: {
+        enabled: () => true,
+        // 'c1' is a call link's grant for bot-1; 'v1' an admin's.
+        verify: async (grant, botId) =>
+          grant === 'c1' && botId === 'bot-1'
+            ? { by: 'ana@urun.sh', kind: 'call' as const }
+            : grant === 'v1'
+              ? { by: 'ana@urun.sh', kind: 'admin' as const }
+              : null,
+        origin: () => 'https://admin.urun.sh',
+        bots: () => [{ id: 'bot-1', name: 'Ada' }]
+      }
+    })
+    const server = createServer()
+    server.on('upgrade', (request, socket, head) => routes.upgrade(request, socket, head))
+    const listening = Promise.withResolvers<void>()
+    server.listen(0, '127.0.0.1', listening.resolve)
+    await listening.promise
+    port = (server.address() as AddressInfo).port
+    /** The first ready or ended frame a caller with this start frame gets. */
+    const call = (start: object): Promise<Frame> => {
+      const browser = new WsClient(`ws://127.0.0.1:${port}/voice/call`, {
+        headers: { origin: 'https://admin.urun.sh' }
+      })
+      const { promise, resolve } = Promise.withResolvers<Frame>()
+      browser.on('open', () => browser.send(JSON.stringify({ type: 'start', ...start })))
+      browser.on('message', (data) => {
+        const frame = JSON.parse(String(data)) as Frame
+        if (frame.type === 'ready' || frame.type === 'ended') {
+          resolve(frame)
+          browser.close()
+        }
+      })
+      return promise
+    }
+
+    const warm = await routes.prewarm('c1', 'bot-1')
+    expect(warm.status).toBe(202)
+    expect(starts.length).toBe(1)
+    expect(await routes.prewarm('c1', 'bot-1')).toEqual(warm)
+    expect(starts.length).toBe(1)
+    if (warm.status !== 202) {
+      return
+    }
+    const { warmId } = warm.body
+
+    expect(await call({ grant: 'c1', botId: 'bot-1' })).toEqual({
+      type: 'ended',
+      reason: 'this call link is missing its warm call id'
+    })
+    expect(await call({ grant: 'c1', botId: 'bot-1', warmId })).toEqual({
+      type: 'ready',
+      sessionId: 's-1'
+    })
+    expect(starts.length).toBe(1)
+    expect(await call({ grant: 'c1', botId: 'bot-1', warmId })).toEqual({
+      type: 'ended',
+      reason: 'this call link was already used'
+    })
+    expect(await routes.prewarm('c1', 'bot-1')).toEqual({
+      status: 409,
+      body: { error: 'this call link was already used' }
+    })
+    // An admin's warm id that names no warm call here dials cold.
+    expect(await call({ grant: 'v1', botId: 'bot-1', warmId: 'never-issued' })).toEqual({
+      type: 'ready',
+      sessionId: 's-2'
+    })
+    expect(await routes.prewarm('c2', 'bot-1')).toEqual({
+      status: 401,
+      body: { error: 'unauthorized' }
+    })
+    routes.close()
+    server.close()
+  })
+})

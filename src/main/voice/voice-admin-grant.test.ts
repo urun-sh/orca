@@ -19,7 +19,10 @@ function panel(answer: () => Promise<Response>) {
 describe('verifyVoiceAdminGrant', () => {
   it('admits whom the panel names, with this host bearer', async () => {
     const { panel: p, calls } = panel(async () => Response.json({ by: 'ana@urun.sh' }))
-    expect(await verifyVoiceAdminGrant(p, 'v1.grant.sig')).toBe('ana@urun.sh')
+    expect(await verifyVoiceAdminGrant(p, 'v1.grant.sig')).toEqual({
+      by: 'ana@urun.sh',
+      kind: 'admin'
+    })
     expect(calls[0].url).toBe('https://admin.example/api/v1/talk/verify')
     expect(new Headers(calls[0].init?.headers).get('authorization')).toBe('Bearer bot-bearer')
     expect(calls[0].init?.body).toBe(JSON.stringify({ grant: 'v1.grant.sig' }))
@@ -36,5 +39,18 @@ describe('verifyVoiceAdminGrant', () => {
     expect(await verifyVoiceAdminGrant(down.panel, 'g')).toBeNull()
     expect(await verifyVoiceAdminGrant({ ...refused.panel, botToken: '' }, 'g')).toBeNull()
     expect(refused.calls.length).toBe(1)
+  })
+
+  it("admits a call link's grant only for the bot it names, and sends that bot along", async () => {
+    const call = panel(async () =>
+      Response.json({ by: 'ana@urun.sh', kind: 'call', botId: 'bot-1' })
+    )
+    expect(await verifyVoiceAdminGrant(call.panel, 'c1.g', 'bot-1')).toEqual({
+      by: 'ana@urun.sh',
+      kind: 'call'
+    })
+    expect(call.calls[0].init?.body).toBe(JSON.stringify({ grant: 'c1.g', botId: 'bot-1' }))
+    expect(await verifyVoiceAdminGrant(call.panel, 'c1.g', 'bot-2')).toBeNull()
+    expect(await verifyVoiceAdminGrant(call.panel, 'c1.g')).toBeNull()
   })
 })
