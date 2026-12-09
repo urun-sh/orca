@@ -69,7 +69,7 @@ describe('call transcripts', () => {
           extension.close(1000)
         })
       },
-      endBridge: async () => {},
+      setComputer: async () => {},
       restartAgent: async () => true,
       admin: {
         enabled: () => true,

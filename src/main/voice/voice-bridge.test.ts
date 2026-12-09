@@ -59,7 +59,7 @@ describe('voice bridge', () => {
       bridges,
       listenerPort: () => 6768,
       startBridge: async () => {},
-      endBridge: async () => {},
+      setComputer: async () => {},
       restartAgent: async () => true,
       admin: {
         enabled: () => true,
@@ -111,7 +111,7 @@ describe('voice bridge', () => {
             )
           })
         },
-        endBridge: async () => {},
+        setComputer: async () => {},
         restartAgent,
         admin: {
           enabled: () => true,
@@ -184,8 +184,8 @@ describe('voice bridge', () => {
     close()
   })
 
-  it('tells the caller why when the bot leg drops without its own ended, and turns computer use off', async () => {
-    const { browser, bot, close, endedBridges } = await liveCall()
+  it('turns computer use on with the bot share state, and off when the bot leg drops', async () => {
+    const { browser, bot, close, computer } = await liveCall()
     const ended = new Promise<unknown>((resolve) =>
       browser.on('message', (data) => {
         const frame = JSON.parse(String(data))
@@ -194,12 +194,14 @@ describe('voice bridge', () => {
         }
       })
     )
+    bot.send(JSON.stringify({ type: 'share', browser: false, computer: true }))
+    await expect.poll(() => computer).toEqual([true])
     bot.close(1011, 'boom')
     expect(await ended).toEqual({
       type: 'ended',
       reason: "Ada's agent left the call (code 1011 boom)"
     })
-    await expect.poll(() => endedBridges).toEqual(['bot-1'])
+    await expect.poll(() => computer).toEqual([true, false])
     close()
   })
 })
@@ -208,7 +210,7 @@ describe('voice bridge', () => {
 async function liveCall() {
   let port = 0
   const extension = Promise.withResolvers<WsClient>()
-  const endedBridges: string[] = []
+  const computer: boolean[] = []
   const routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => port,
@@ -219,8 +221,8 @@ async function liveCall() {
         extension.resolve(socket)
       })
     },
-    endBridge: async (botId) => {
-      endedBridges.push(botId)
+    setComputer: async (_botId, on) => {
+      computer.push(on)
     },
     restartAgent: async () => true,
     admin: {
@@ -256,5 +258,5 @@ async function liveCall() {
     routes.close()
     server.close()
   }
-  return { browser, bot, close, endedBridges }
+  return { browser, bot, close, computer }
 }

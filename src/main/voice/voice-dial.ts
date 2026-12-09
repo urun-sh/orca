@@ -6,11 +6,10 @@ import type { VoiceBridges } from './voice-bridge'
 
 export type VoiceDialDeps = {
   bridges: VoiceBridges
-  /** Asks the bot's chat to turn computer use on and run `/urun-live bridge <url> <by>`; rejects
-   *  when the chat refuses. */
+  /** Asks the bot's chat to run `/urun-live bridge <url> <by>`; rejects when the chat refuses. */
   startBridge: (botId: string, url: string, by: string) => Promise<void>
-  /** The bridge is over (it closed, or never joined): turns the chat's computer use back off. */
-  endBridge: (botId: string) => Promise<void>
+  /** Types `/computer on|off` into the bot's chat; rejects when the chat refuses. */
+  setComputer: (botId: string, on: boolean) => Promise<void>
   /** Stops the bot chat's agent unless it is mid-turn, so the next bridge command starts one with
    *  the extensions on disk now; false when it was left running. */
   restartAgent: (botId: string) => Promise<boolean>
@@ -74,6 +73,33 @@ export function socketDialer(ws: WebSocket): VoiceDialer {
   }
 }
 
+/** Calls `set` each time the bot's `share` frames flip `computer`, and with false when the bot leg
+ *  closes while it was on (the caller hanging up closes it too). */
+function watchComputer(peer: WebSocket, set: (on: boolean) => void): void {
+  let on = false
+  peer.on('message', (data, isBinary) => {
+    if (isBinary) {
+      return
+    }
+    let frame: { type?: unknown; computer?: unknown } | null = null
+    try {
+      frame = JSON.parse(String(data))
+    } catch {
+      return
+    }
+    if (frame?.type === 'share' && typeof frame.computer === 'boolean' && frame.computer !== on) {
+      on = frame.computer
+      set(on)
+    }
+  })
+  peer.once('close', () => {
+    if (on) {
+      on = false
+      set(false)
+    }
+  })
+}
+
 export async function dialBot(
   deps: VoiceDialDeps,
   call: { bot: { id: string; name: string }; by: string; port: number; label: string },
@@ -83,27 +109,25 @@ export async function dialBot(
   const join = async (): Promise<{ peer: WebSocket } | { failed: string; retry: boolean }> => {
     const bridge = deps.bridges.mint()
     const off = dialer.onGone(bridge.cancel)
-    const ended = (): void => {
-      deps.endBridge(bot.id).catch((error: unknown) => {
-        console.warn(`[voice] ${label}: could not turn computer use off: ${String(error)}`)
-      })
-    }
     try {
       await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
     } catch (error) {
       bridge.cancel()
       off()
-      ended()
       return { failed: error instanceof Error ? error.message : String(error), retry: false }
     }
     dialer.status(`waiting for ${bot.name} to join`)
     const peer = await bridge.paired
     off()
     if (!peer) {
-      ended()
       return { failed: `${bot.name} did not join the call within 30 s`, retry: true }
     }
-    peer.once('close', ended)
+    watchComputer(peer, (on) => {
+      deps.setComputer(bot.id, on).catch((error: unknown) => {
+        const state = on ? 'on' : 'off'
+        console.warn(`[voice] ${label}: could not turn computer use ${state}: ${String(error)}`)
+      })
+    })
     const failed = await liveStarted(peer, dialer)
     return failed === null ? { peer } : { failed, retry: true }
   }
