@@ -11,15 +11,25 @@ describe('warm calls', () => {
   it('dial before pickup, attach once, and never cold-start or rewarm a call link', async () => {
     let port = 0
     const starts: string[] = []
+    // The next bot leg ends right after ready, as when its live session's upstream hangs up.
+    let dropNext: PromiseWithResolvers<void> | null = null
     const routes = createVoiceRoutes({
       bridges: new VoiceBridges(),
       listenerPort: () => port,
       startBridge: async (_botId, url) => {
         starts.push(url)
         const extension = new WsClient(url)
-        extension.on('open', () =>
-          extension.send(JSON.stringify({ type: 'ready', sessionId: `s-${starts.length}` }))
-        )
+        const sessionId = `s-${starts.length}`
+        const drop = dropNext
+        dropNext = null
+        extension.on('open', () => {
+          extension.send(JSON.stringify({ type: 'ready', sessionId }))
+          if (drop) {
+            extension.send(JSON.stringify({ type: 'ended', reason: 'upstream closed' }))
+            extension.on('close', () => drop.resolve())
+            extension.close(1000)
+          }
+        })
       },
       restartAgent: async () => true,
       admin: {
@@ -93,6 +103,19 @@ describe('warm calls', () => {
     expect(await routes.prewarm('c2', 'bot-1')).toEqual({
       status: 401,
       body: { error: 'unauthorized' }
+    })
+    // A warm whose bot leg ended before pickup hands the caller nothing of its own: it dials cold.
+    const dropped = Promise.withResolvers<void>()
+    dropNext = dropped
+    const dead = await routes.prewarm('v1', 'bot-1')
+    await dropped.promise
+    expect(dead.status).toBe(202)
+    if (dead.status !== 202) {
+      return
+    }
+    expect(await call({ grant: 'v1', botId: 'bot-1', warmId: dead.body.warmId })).toEqual({
+      type: 'ready',
+      sessionId: 's-4'
     })
     routes.close()
     server.close()

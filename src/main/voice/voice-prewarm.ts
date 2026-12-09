@@ -19,7 +19,9 @@ export class VoiceWarm {
   readonly id = randomBytes(24).toString('base64url')
   readonly expiresAt: number
   used = false
-  #caller: VoiceDialer | null = null
+  // The caller waiting on this warm: it hears statuses, and frames only once the bot leg is proven live.
+  #watcher: VoiceDialer | null = null
+  #endedReason: string | null = null
   #held: Frame[] = []
   #cancelled = false
   #listeners = new Set<() => void>()
@@ -35,7 +37,7 @@ export class VoiceWarm {
     this.expiresAt = now + ttlMs
     // Unpicked, it ends; picked up, its id stays spent until then.
     const timer = setTimeout(() => {
-      if (!this.#caller) {
+      if (!this.#watcher) {
         this.cancel()
       }
       onExpire()
@@ -43,11 +45,11 @@ export class VoiceWarm {
     timer.unref?.()
   }
 
-  /** Who the bot dials while no caller holds this warm: frames wait here for pickup. */
+  /** Who the bot dials before pickup: frames wait here until the caller takes a live bot leg. */
   readonly dialer: VoiceDialer = {
-    status: (text) => this.#caller?.status(text),
+    status: (text) => this.#watcher?.status(text),
     forward: (data, isBinary) => this.#deliver(data, isBinary),
-    gone: () => this.#cancelled || (this.#caller?.gone() ?? false),
+    gone: () => this.#cancelled || (this.#watcher?.gone() ?? false),
     onGone: (listener) => {
       this.#listeners.add(listener)
       return () => this.#listeners.delete(listener)
@@ -55,16 +57,17 @@ export class VoiceWarm {
   }
 
   #deliver(data: RawData, isBinary: boolean): void {
-    if (this.#caller) {
-      this.#caller.forward(data, isBinary)
-    } else if (!isBinary && this.#held.length < HELD_FRAMES_MAX) {
+    if (!isBinary && this.#held.length < HELD_FRAMES_MAX) {
       this.#held.push({ data, isBinary })
     }
   }
 
   // The bot leg's own end is not passed on: a warm that died is dialed again at pickup.
   readonly #onPeerFrame = (data: RawData, isBinary: boolean): void => {
-    if (isBinary || parseBridgeFrame(data)?.type !== 'ended') {
+    const frame = isBinary ? null : parseBridgeFrame(data)
+    if (frame?.type === 'ended') {
+      this.#endedReason = typeof frame.reason === 'string' ? frame.reason : null
+    } else {
       this.#deliver(data, isBinary)
     }
   }
@@ -88,22 +91,26 @@ export class VoiceWarm {
     })
   }
 
-  /** Hands the bot leg to the caller, after the frames held for it; a dead warm says why. */
+  /** Hands the bot leg to the caller, then the frames held for it; a dead warm hands nothing over
+   *  and says why, so the caller's cold dial is the only call it sees. */
   async attach(caller: VoiceDialer): Promise<VoiceDialResult> {
-    this.#caller = caller
+    this.#watcher = caller
     const off = caller.onGone(() => this.cancel())
-    for (const frame of this.#held.splice(0)) {
-      caller.forward(frame.data, frame.isBinary)
-    }
     const dialed = (await this.#result) ?? { failed: 'this warm call never dialed' }
     off()
     if (!('peer' in dialed)) {
       return dialed
     }
     dialed.peer.off('message', this.#onPeerFrame)
-    return dialed.peer.readyState === dialed.peer.OPEN
-      ? dialed
-      : { failed: 'the bot left the warm call before it was picked up' }
+    if (dialed.peer.readyState !== dialed.peer.OPEN) {
+      return {
+        failed: `the bot left the warm call before it was picked up${this.#endedReason ? ` (${this.#endedReason})` : ''}`
+      }
+    }
+    for (const frame of this.#held.splice(0)) {
+      caller.forward(frame.data, frame.isBinary)
+    }
+    return dialed
   }
 
   cancel(): void {
