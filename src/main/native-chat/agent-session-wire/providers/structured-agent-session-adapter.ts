@@ -271,8 +271,12 @@ export type StructuredAgentSessionAdapter = AdapterControls & {
   }): Promise<{ ok: true } | { ok: false; rejected: string }>
   /** Derive unanswered retained work from the live child; false without one. */
   holdsDispatch?(sessionId: string): boolean
-  /** Fresh answer before an idle stop: provider-declared work keeps the child; undefined has none to ask. */
-  confirmIdle?(sessionId: string): Promise<AgentSessionIdleConfirmation> | undefined
+  /** Fresh answer before an idle stop: provider-declared work keeps the child; undefined has none to ask.
+   *  `processTree` lets an agent that cannot declare its work answer from its process tree. */
+  confirmIdle?(
+    sessionId: string,
+    options?: { processTree?: true }
+  ): Promise<AgentSessionIdleConfirmation> | undefined
   /** The root turn the live child is running, null when idle; absent when the agent cannot say. */
   liveTurnId?(sessionId: string): string | null | undefined
   /** The live child opened in another approval mode than requested and this input picks another model. */

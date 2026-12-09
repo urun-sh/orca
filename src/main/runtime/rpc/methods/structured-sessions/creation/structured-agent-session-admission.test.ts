@@ -148,6 +148,75 @@ describe('NewChatAdmissionQueue', () => {
     await expect(queue.run(async () => 'started')).resolves.toBe('started')
   })
 
+  /** Done residents the fake host can stop, oldest first; each stop frees one live slot. */
+  function evictingHost(live: number, cap: number, done: string[]) {
+    const { host } = hostAt(live, cap)
+    const evictIdle = vi.fn(async () => {
+      const sessionId = done.shift()
+      if (!sessionId) {
+        return { sessionId: null, reason: 'all 2 started resident agents hold a turn' }
+      }
+      host.live--
+      return { sessionId, idleMs: 60_000 }
+    })
+    const queue = new NewChatAdmissionQueue({
+      cap: () => host.cap,
+      liveCount: () => host.live,
+      log: host.log,
+      pollMs: POLL_MS,
+      evictIdle
+    })
+    return { host, queue, evictIdle }
+  }
+
+  it('stops a done resident at once and admits the waiting chat, logging which', async () => {
+    // 2026-12-09: 56 live at cap 40, 23 working; the rest were done and chats waited 9.1 h.
+    const { host, queue, evictIdle } = evictingHost(40, 40, ['done-oldest', 'done-newer'])
+    const launch = vi.fn(async () => 'started')
+
+    const started = queue.run(launch)
+    await vi.advanceTimersByTimeAsync(0)
+
+    await expect(started).resolves.toBe('started')
+    expect(evictIdle).toHaveBeenCalledTimes(1)
+    expect(host.live).toBe(39)
+    const lines = host.log.mock.calls.map(([line]) => line)
+    expect(lines[1]).toContain('evicted idle agent session done-oldest (idle 60000ms)')
+    expect(lines[2]).toMatch(/new chat admitted after 0ms/)
+  })
+
+  it('stops done residents one by one until every waiting chat is admitted', async () => {
+    const { host, queue, evictIdle } = evictingHost(42, 40, ['d1', 'd2', 'd3', 'd4', 'd5'])
+    // A started chat is live, so it takes the slot its eviction freed.
+    const launches = ['a', 'b', 'c'].map(() => vi.fn(async () => void host.live++))
+
+    const all = Promise.all(launches.map((launch) => queue.run(launch)))
+    await vi.advanceTimersByTimeAsync(0)
+    await all
+
+    // Two above the cap, then one per waiter: five stopped, three admitted, never a sixth.
+    expect(evictIdle).toHaveBeenCalledTimes(5)
+    expect(host.live).toBe(40)
+    for (const launch of launches) {
+      expect(launch).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('says once why a chat waits when every resident holds work, and retries the eviction', async () => {
+    const { host, queue, evictIdle } = evictingHost(40, 40, [])
+    const launch = vi.fn(async () => {})
+
+    void queue.run(launch)
+    await vi.advanceTimersByTimeAsync(12_000)
+
+    expect(launch).not.toHaveBeenCalled()
+    // The first at once, then once per 5 s retry: well inside the 60 s a chat may wait.
+    expect(evictIdle).toHaveBeenCalledTimes(3)
+    const waits = host.log.mock.calls.filter(([line]) => line.includes('new chat waits:'))
+    expect(waits).toHaveLength(1)
+    expect(waits[0][0]).toContain('all 2 started resident agents hold a turn')
+  })
+
   it('never waits when the cap is 0', async () => {
     const { host, queue } = hostAt(999, 0)
 
@@ -179,12 +248,18 @@ describe('newChatAdmissionCap', () => {
 describe('new chat admission call sites', () => {
   /** The host's live chat count, the same population the queue reads through the registry. */
   let live: number
+  /** Done residents the fake host stops for a waiting chat, each freeing one live slot. */
+  let evictable: number
   const ADMISSION_POLL_MS = 500
 
   const installHost = (): void =>
     setStructuredAgentSessionHost({
       deps: { store: { getConversation: () => undefined } },
       chatSessionCount: () => live,
+      evictForAdmission: async () =>
+        evictable > 0
+          ? (evictable--, live--, { sessionId: 'done-resident', idleMs: 1 })
+          : { sessionId: null, reason: 'no started resident agent' },
       setSessionTabVisibility: vi.fn(async () => {})
     } as unknown as StructuredAgentSessionHost)
 
@@ -227,6 +302,7 @@ describe('new chat admission call sites', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     live = 40
+    evictable = 0
     installHost()
     vi.mocked(createStructuredAgentSessionForWorktree).mockClear()
   })
@@ -236,6 +312,18 @@ describe('new chat admission call sites', () => {
     delete process.env[NEW_CHAT_ADMISSION_CAP_ENV]
     vi.mocked(createStructuredAgentSessionForWorktree).mockImplementation(async () => admitted())
     vi.useRealTimers()
+  })
+
+  it('starts a queued automation chat at once by stopping a done resident', async () => {
+    evictable = 1
+    const surface = agentLaunchSurfaceFactory(launchContext())
+
+    const launched = surface.createStructuredSession({ worktreeId: 'wt-run', agent: 'claude' })
+    await vi.advanceTimersByTimeAsync(0)
+
+    await expect(launched).resolves.toMatchObject({ sessionId: 'admitted-session' })
+    expect(evictable).toBe(0)
+    expect(live).toBe(39)
   })
 
   it('queues an automation chat launch at the cap and starts it when a slot frees', async () => {

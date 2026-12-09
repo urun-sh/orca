@@ -35,19 +35,35 @@ export async function runDueAutomations(input: {
     if (!automation.enabled || (onceDueAt(automation) ?? automation.nextRunAt) > now) {
       continue
     }
-    try {
-      await (automation.once
-        ? runOnceDue(ctx, automation.id, now)
-        : runScheduledOccurrence(ctx, input.captureTarget(automation), now))
-    } catch (error) {
-      if (
-        !(error instanceof AutomationDispatchCancelledError) &&
-        input.isActive() &&
-        ctx.store.listAutomations().some((current) => current.id === automation.id)
-      ) {
-        await recordUnevaluableAutomation({ runs: ctx.runs, automation, error })
-      }
+    if (automation.once) {
+      // Detached: a wait's run starts a chat, which can queue for hours at the new-chat admission
+      // cap, and its lane can be held by another queued launch. The pass goes on to the rest, the
+      // prechecks that free slots included; the run row shows the queued launch.
+      void runOnceDue(ctx, automation.id, now).catch((error: unknown) =>
+        recordDueFailure(input, automation, error)
+      )
+      continue
     }
+    try {
+      await runScheduledOccurrence(ctx, input.captureTarget(automation), now)
+    } catch (error) {
+      await recordDueFailure(input, automation, error)
+    }
+  }
+}
+
+async function recordDueFailure(
+  input: { ctx: AutomationTriggerRunContext; isActive: () => boolean },
+  automation: Automation,
+  error: unknown
+): Promise<void> {
+  const { ctx } = input
+  if (
+    !(error instanceof AutomationDispatchCancelledError) &&
+    input.isActive() &&
+    ctx.store.listAutomations().some((current) => current.id === automation.id)
+  ) {
+    await recordUnevaluableAutomation({ runs: ctx.runs, automation, error })
   }
 }
 
@@ -77,6 +93,11 @@ export async function runOnceDue(
   automationId: string,
   now: number
 ): Promise<void> {
+  // A claimed wait starts nothing more, and its launch can hold the lane while it queues for a
+  // chat slot; checked again in the lane, so this only spares a wait behind it.
+  if (onceClaimed(ctx.store.listAutomationRuns(automationId))) {
+    return
+  }
   const admitted = await ctx.inLane(automationId, async () => {
     const automation = ctx.store.listAutomations().find((entry) => entry.id === automationId)
     const dueAt = automation ? onceDueAt(automation) : null

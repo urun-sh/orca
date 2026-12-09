@@ -149,7 +149,8 @@ export class StructuredAgentSessionAdapterRouter implements Adapter {
   holdsDispatch = (sessionId: string): boolean =>
     this.liveOwnerOrNull(sessionId)?.holdsDispatch?.(sessionId) ?? false
 
-  confirmIdle = (id: string) => this.liveOwnerOrNull(id)?.confirmIdle?.(id)
+  confirmIdle: NonNullable<Adapter['confirmIdle']> = (id, options) =>
+    this.liveOwnerOrNull(id)?.confirmIdle?.(id, options)
 
   liveTurnId = (sessionId: string): string | null | undefined =>
     this.liveOwnerOrNull(sessionId)?.liveTurnId?.(sessionId)

@@ -3,6 +3,7 @@ import {
   throwIfSignalAborted
 } from '../../../../../../shared/concurrency/abort-signal-reason'
 import { getStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import type { StructuredAgentSessionAdmissionEviction } from '../../../../../native-chat/agent-session-wire/termination/structured-agent-session-idle-sweep'
 
 /** Total live chat sessions the host runs before new chats wait for a free slot. */
 export const DEFAULT_NEW_CHAT_ADMISSION_CAP = 40
@@ -10,6 +11,11 @@ export const DEFAULT_NEW_CHAT_ADMISSION_CAP = 40
 export const NEW_CHAT_ADMISSION_CAP_ENV = 'ORCA_ACP_ADMISSION_CAP'
 /** No event marks a slot freeing (exit, close, idle sleep), so waiters re-read the count. */
 const NEW_CHAT_ADMISSION_POLL_MS = 500
+/** A waiting new chat stops a finished resident however recently it finished: the owner's rule
+ *  of 2026-12-09 (item 3875) is that done chats, oldest first, give way so no chat waits on them. */
+export const NEW_CHAT_ADMISSION_EVICT_IDLE_MS = 0
+/** After an eviction that freed nothing, the next waits this long; held agents are re-read then. */
+const NEW_CHAT_ADMISSION_EVICT_RETRY_MS = 5_000
 
 export function newChatAdmissionCap(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env[NEW_CHAT_ADMISSION_CAP_ENV]?.trim()
@@ -24,13 +30,19 @@ export function newChatAdmissionCap(env: NodeJS.ProcessEnv = process.env): numbe
  * FIFO admission for new chats: a start above the cap waits for a free slot, never a refusal.
  * The count is live provider children plus in-flight starts, the same population the idle-exit
  * census reports. An admitted start also holds a slot until its create returns, so a slot that
- * frees admits one waiter, not every waiter, before the host counts the new start.
+ * frees admits one waiter, not every waiter, before the host counts the new start. While chats
+ * wait, the queue stops one idle resident at a time (`evictIdle`), so finished chats never hold
+ * a slot a new one is waiting for.
  */
 export class NewChatAdmissionQueue {
   /** Each admits its waiting start; FIFO. */
   private readonly waiters: (() => void)[] = []
   private admittedStarting = 0
   private poll: NodeJS.Timeout | null = null
+  private evicting = false
+  private evictAfter = 0
+  /** The last wait reason logged, so a re-read that changes nothing logs nothing. */
+  private waitReason: string | null = null
 
   constructor(
     private readonly deps: {
@@ -39,6 +51,8 @@ export class NewChatAdmissionQueue {
       log?: (line: string) => void
       now?: () => number
       pollMs?: number
+      /** Stops the longest-idle resident with no open work, or says why every one stays. */
+      evictIdle?: () => Promise<StructuredAgentSessionAdmissionEviction>
     }
   ) {}
 
@@ -100,14 +114,60 @@ export class NewChatAdmissionQueue {
       this.waiters.shift()!()
     }
     if (this.waiters.length === 0) {
+      this.waitReason = null
       if (this.poll) {
         clearInterval(this.poll)
         this.poll = null
       }
-    } else if (!this.poll) {
+      return
+    }
+    this.evictForWaiter()
+    if (!this.poll) {
       this.poll = setInterval(() => this.pump(), this.deps.pollMs ?? NEW_CHAT_ADMISSION_POLL_MS)
       this.poll.unref?.()
     }
+  }
+
+  /** A chat waits at the cap: stop one idle resident. One eviction runs at a time, and after one
+   *  that freed nothing the next waits for the retry delay; a freed slot admits on the next pump. */
+  private evictForWaiter(): void {
+    const evictIdle = this.deps.evictIdle
+    if (!evictIdle || this.evicting || this.now() < this.evictAfter) {
+      return
+    }
+    this.evicting = true
+    void evictIdle()
+      .then(
+        (outcome) => {
+          if (outcome.sessionId === null) {
+            this.evictAfter = this.now() + NEW_CHAT_ADMISSION_EVICT_RETRY_MS
+            this.logWait(outcome.reason)
+            return
+          }
+          this.waitReason = null
+          this.log(
+            `new chat admission evicted idle agent session ${outcome.sessionId} (idle ${outcome.idleMs}ms): ${this.liveCount()} live agent sessions, admission cap ${this.deps.cap()}, ${this.waiters.length} waiting`
+          )
+        },
+        (error: unknown) => {
+          this.evictAfter = this.now() + NEW_CHAT_ADMISSION_EVICT_RETRY_MS
+          this.logWait(`evicting an idle agent session failed: ${String(error)}`)
+        }
+      )
+      .finally(() => {
+        this.evicting = false
+        this.pump()
+      })
+  }
+
+  private logWait(reason: string): void {
+    if (reason === this.waitReason) {
+      return
+    }
+    this.waitReason = reason
+    this.log(
+      `new chat waits: ${reason}; ${this.liveCount()} live agent sessions at admission cap ${this.deps.cap()}, ${this.waiters.length} waiting`
+    )
   }
 
   private hasFreeSlot(): boolean {
@@ -130,7 +190,14 @@ export class NewChatAdmissionQueue {
 
 const newChatAdmissionQueue = new NewChatAdmissionQueue({
   cap: () => newChatAdmissionCap(),
-  liveCount: () => getStructuredAgentSessionHost()?.chatSessionCount() ?? 0
+  liveCount: () => getStructuredAgentSessionHost()?.chatSessionCount() ?? 0,
+  evictIdle: async () =>
+    (await getStructuredAgentSessionHost()?.evictForAdmission(
+      NEW_CHAT_ADMISSION_EVICT_IDLE_MS
+    )) ?? {
+      sessionId: null,
+      reason: 'no agent session host'
+    }
 })
 
 /** Starts a new chat once the host has a free slot. A create that replays or retries an existing
