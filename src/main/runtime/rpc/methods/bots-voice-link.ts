@@ -1,7 +1,7 @@
-// `orca bot voice-link`: the admin.urun.sh Talk page where someone talks to this bot by voice.
+// `orca bot voice-link`: a call link where someone talks to this bot by voice, its call already dialing.
 import { BotVoiceLink } from '../../../../shared/rpc-contract/bots-voice-link-params'
 import { botOfSession } from '../../../bots/bot-session-tabs'
-import { voiceTalkUrl } from '../../../voice/voice-host'
+import { voiceCallLink } from '../../../voice/voice-host'
 import { sessionCallerOf } from '../../orchestration/addressing/orchestration-caller-identity'
 import { defineMethod, InvalidArgumentError } from '../core'
 
@@ -9,7 +9,10 @@ export const BOT_VOICE_LINK_METHOD = defineMethod({
   name: 'bots.voiceLink',
   permission: 'workspace',
   params: BotVoiceLink,
-  handler: ({ callerSessionId }, context): { url: string } => {
+  handler: async (
+    { callerSessionId, user },
+    context
+  ): Promise<{ url: string; expiresAt: string }> => {
     const { runtime, pairedDeviceId } = context
     runtime.bots.assertEnabled()
     const verified = sessionCallerOf(context.orchestrationCaller)?.sessionId
@@ -21,6 +24,6 @@ export const BOT_VOICE_LINK_METHOD = defineMethod({
     if (!bot) {
       throw new InvalidArgumentError("Run this from a bot's chat.")
     }
-    return { url: voiceTalkUrl(bot.id) }
+    return voiceCallLink(bot, user)
   }
 })
