@@ -17,6 +17,9 @@ export const BUNDLED_MAIN_DEPENDENCIES = new Set([
   'remark-cjk-friendly',
   'markdown-table',
   'hast-util-from-html-isomorphic',
+  // Voice calls' WebRTC leg, compiled in like orcad's copy so no host loads it from app.asar.
+  'werift',
+  'opusscript',
   // Windows NSIS copies app.asar before external resources; bootstrap must not race resources/node_modules.
   'zod',
   'semver'

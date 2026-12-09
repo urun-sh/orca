@@ -1,0 +1,164 @@
+// How a live call's media crosses this host: verbatim over the call socket, or, while the browser's
+// WebRTC leg is connected, the bot's voice, captions and avatar video over that leg and the caller's
+// mic back from it. Bot frames are tagged binary after it acks {type:'media',video:'h264'}.
+import { setTimeout as delay } from 'node:timers/promises'
+import type { RawData, WebSocket } from 'ws'
+import { parseBridgeFrame } from './voice-call-liveness'
+import type { VoiceRtc } from './voice-rtc'
+
+const BRIDGE_TAG_PCM = 0
+const BRIDGE_TAG_H264 = 1
+// Signaling and caption frames are small; anything bigger (a camera frame, a video frame) is neither.
+const SMALL_FRAME_BYTES = 16 * 1024
+// Host candidates gather in milliseconds; the call must not wait on a leg that never offers.
+const OFFER_TIMEOUT_MS = 5_000
+
+type VideoCodec = 'h264' | 'jpeg'
+
+export class VoiceRtcLeg {
+  #bridge: WebSocket | null = null
+  // What the bot was last asked for, and what it last acked.
+  #asked: VideoCodec = 'jpeg'
+  #tagged = false
+
+  constructor(readonly rtc: VoiceRtc) {}
+
+  /** The bot's leg is live: mic and video negotiation can reach it. */
+  attach(bridge: WebSocket): void {
+    this.#bridge = bridge
+    this.syncVideo()
+  }
+
+  mic(pcm: Buffer): void {
+    const bridge = this.#bridge
+    if (bridge && bridge.readyState === bridge.OPEN) {
+      bridge.send(pcm)
+    }
+  }
+
+  /** Asks the bot for H.264 while the leg is connected and took video, JPEG on the call socket
+   *  otherwise. */
+  syncVideo(): void {
+    const bridge = this.#bridge
+    const want: VideoCodec = this.rtc.connected && this.rtc.takesVideo ? 'h264' : 'jpeg'
+    if (want === this.#asked || !bridge || bridge.readyState !== bridge.OPEN) {
+      return
+    }
+    this.#asked = want
+    bridge.send(JSON.stringify({ type: 'media', video: want }))
+  }
+
+  /** What the call socket carries of a bot frame: null when the leg took it, untagged PCM when the
+   *  bot still tags frames after the leg dropped. */
+  fromBot(data: RawData, isBinary: boolean): RawData | null {
+    if (!isBinary) {
+      const frame = smallFrame(data, isBinary)
+      if (frame?.type === 'media') {
+        this.#tagged = frame.video === 'h264'
+        return null
+      }
+      return frame?.type === 'transcript' && this.rtc.sendCaption(String(data)) ? null : data
+    }
+    const bytes = data as Buffer
+    const tag = this.#tagged ? bytes[0] : BRIDGE_TAG_PCM
+    const body = this.#tagged ? bytes.subarray(1) : bytes
+    if (tag === BRIDGE_TAG_H264) {
+      if (this.rtc.connected) {
+        this.rtc.sendVideo(body)
+      }
+      return null
+    }
+    if (tag !== BRIDGE_TAG_PCM) {
+      return null
+    }
+    if (!this.rtc.connected) {
+      return body
+    }
+    this.rtc.sendVoice(body)
+    return null
+  }
+}
+
+/** The call's WebRTC leg, its offer already on the call socket; null when this host cannot open
+ *  one, so the call stays on the socket. The browser answers with {type:'rtc.answer',sdp} and gives
+ *  up with {type:'rtc.close'}. */
+export async function openVoiceRtcLeg(
+  browser: WebSocket,
+  label: string
+): Promise<VoiceRtcLeg | null> {
+  let leg: VoiceRtcLeg | null = null
+  try {
+    // Loaded on the first WebRTC call: the runtime listener starts without it.
+    const { VoiceRtc, voiceRtcConfigFromEnv } = await import('./voice-rtc')
+    const rtc = new VoiceRtc(voiceRtcConfigFromEnv(), {
+      mic: (pcm) => leg?.mic(pcm),
+      connected: (connected) => {
+        console.warn(
+          `[voice] ${label}: WebRTC ${connected ? 'connected' : 'lost; on the call socket'}`
+        )
+        leg?.syncVideo()
+      }
+    })
+    leg = new VoiceRtcLeg(rtc)
+    browser.once('close', () => rtc.close())
+    browser.on('message', (data, isBinary) => {
+      const frame = smallFrame(data, isBinary)
+      if (frame?.type === 'rtc.answer' && typeof frame.sdp === 'string') {
+        rtc.answer(frame.sdp).catch((error: unknown) => {
+          console.warn(`[voice] ${label}: WebRTC answer refused: ${String(error)}`)
+          rtc.close()
+        })
+      } else if (frame?.type === 'rtc.close') {
+        rtc.close()
+        leg?.syncVideo()
+      }
+    })
+    const sdp = await Promise.race([
+      rtc.offer(),
+      delay(OFFER_TIMEOUT_MS).then(() => {
+        throw new Error(`no ICE candidates within ${OFFER_TIMEOUT_MS} ms`)
+      })
+    ])
+    if (browser.readyState === browser.OPEN) {
+      browser.send(JSON.stringify({ type: 'rtc.offer', sdp }))
+    }
+    return leg
+  } catch (error) {
+    console.warn(`[voice] ${label}: no WebRTC leg, staying on the call socket: ${String(error)}`)
+    leg?.rtc.close()
+    return null
+  }
+}
+
+function smallFrame(data: RawData, isBinary: boolean): Record<string, unknown> | null {
+  return !isBinary && (data as Buffer).length <= SMALL_FRAME_BYTES ? parseBridgeFrame(data) : null
+}
+
+/** Frames both ways, through the WebRTC leg where it carries them; either side closing or failing
+ *  closes the other. */
+export function pipeCall(browser: WebSocket, bridge: WebSocket, leg: VoiceRtcLeg | null): void {
+  browser.on('message', (data, isBinary) => {
+    const type = leg ? smallFrame(data, isBinary)?.type : undefined
+    // The leg's own signaling stays here.
+    if (
+      bridge.readyState === bridge.OPEN &&
+      !(typeof type === 'string' && type.startsWith('rtc.'))
+    ) {
+      bridge.send(data, { binary: isBinary })
+    }
+  })
+  bridge.on('message', (data, isBinary) => {
+    const out = leg ? leg.fromBot(data, isBinary) : data
+    if (out !== null && browser.readyState === browser.OPEN) {
+      browser.send(out, { binary: isBinary })
+    }
+  })
+  for (const [from, to] of [
+    [browser, bridge],
+    [bridge, browser]
+  ]) {
+    from.on('close', () => to.close(1000))
+    from.on('error', () => to.terminate())
+  }
+  leg?.attach(bridge)
+}
