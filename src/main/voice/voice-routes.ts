@@ -1,6 +1,6 @@
 // The admin.urun.sh Talk page's call socket, the bot's bridge back into it, and the panel's bot list,
 // served on the runtime's own listener (the call itself runs in the bot's omp, via urun-live).
-//   WS   /voice/call                the browser: admin Origin, then {type:'start',grant,botId,warmId?,rtc?}
+//   WS   /voice/call                the browser: admin Origin, then {type:'start',grant,botId,warmId?,rtc?,screen?}
 //   WS   /voice/bridge/<token>      the bot's urun-live extension, direct loopback only, token once
 //   GET  /voice/admin/bots          admin grant: the bots here
 //   POST /voice/prewarm             {botId}: dial the bot now; a start frame picks it up by warmId
@@ -29,7 +29,9 @@ const StartFrame = z.object({
   botId: z.string(),
   warmId: z.string().optional(),
   /** The page can take the call's media over WebRTC. */
-  rtc: z.boolean().optional()
+  rtc: z.boolean().optional(),
+  /** The page shows the bot's shared screen: a second video track on the leg, stream id 'screen'. */
+  screen: z.boolean().optional()
 })
 const PrewarmBody = z.object({ botId: z.string().min(1) })
 
@@ -239,7 +241,9 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     }
     label = `call to ${bot.name} by ${verified.by}`
     // ICE and DTLS settle while the bot dials.
-    const rtcLeg = start.rtc ? openVoiceRtcLeg(ws, label) : Promise.resolve(null)
+    const rtcLeg = start.rtc
+      ? openVoiceRtcLeg(ws, label, { screen: start.screen === true })
+      : Promise.resolve(null)
     const port = deps.listenerPort()
     if (port === null) {
       end('this Orca does not know its listener port')

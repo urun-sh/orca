@@ -1,6 +1,7 @@
 // How a live call's media crosses this host: verbatim over the call socket, or, while the browser's
-// WebRTC leg is connected, the bot's voice, captions and avatar video over that leg and the caller's
-// mic back from it. Bot frames are tagged binary after it acks {type:'media',video:'h264'}.
+// WebRTC leg is connected, the bot's voice, captions, avatar video and shared screen over that leg
+// and the caller's mic back from it. Bot frames are tagged binary after it acks
+// {type:'media',video:'h264'}: 0 PCM, 1 an avatar access unit, 2 a shared-screen access unit.
 import { setTimeout as delay } from 'node:timers/promises'
 import type { RawData, WebSocket } from 'ws'
 import { parseBridgeFrame } from './voice-call-liveness'
@@ -8,6 +9,7 @@ import type { VoiceRtc } from './voice-rtc'
 
 const BRIDGE_TAG_PCM = 0
 const BRIDGE_TAG_H264 = 1
+const BRIDGE_TAG_SCREEN = 2
 // Signaling and caption frames are small; anything bigger (a camera frame, a video frame) is neither.
 const SMALL_FRAME_BYTES = 16 * 1024
 // Host candidates gather in milliseconds; the call must not wait on a leg that never offers.
@@ -68,6 +70,13 @@ export class VoiceRtcLeg {
       }
       return null
     }
+    if (tag === BRIDGE_TAG_SCREEN) {
+      // Dropped by a leg without the screen track: an older page, which never asked for it.
+      if (this.rtc.connected) {
+        this.rtc.sendScreen(body)
+      }
+      return null
+    }
     if (tag !== BRIDGE_TAG_PCM) {
       return null
     }
@@ -84,13 +93,14 @@ export class VoiceRtcLeg {
  *  up with {type:'rtc.close'}. */
 export async function openVoiceRtcLeg(
   browser: WebSocket,
-  label: string
+  label: string,
+  options: { screen: boolean }
 ): Promise<VoiceRtcLeg | null> {
   let leg: VoiceRtcLeg | null = null
   try {
     // Loaded on the first WebRTC call: the runtime listener starts without it.
     const { VoiceRtc, voiceRtcConfigFromEnv } = await import('./voice-rtc')
-    const rtc = new VoiceRtc(voiceRtcConfigFromEnv(), {
+    const rtc = new VoiceRtc(voiceRtcConfigFromEnv(), options, {
       mic: (pcm) => leg?.mic(pcm),
       connected: (connected) => {
         console.warn(
