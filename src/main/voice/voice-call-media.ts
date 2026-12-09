@@ -36,10 +36,11 @@ export class VoiceRtcLeg {
     }
   }
 
-  /** Asks the bot for H.264 while the leg is connected, JPEG on the call socket otherwise. */
+  /** Asks the bot for H.264 while the leg is connected and took video, JPEG on the call socket
+   *  otherwise. */
   syncVideo(): void {
     const bridge = this.#bridge
-    const want: VideoCodec = this.rtc.connected ? 'h264' : 'jpeg'
+    const want: VideoCodec = this.rtc.connected && this.rtc.takesVideo ? 'h264' : 'jpeg'
     if (want === this.#asked || !bridge || bridge.readyState !== bridge.OPEN) {
       return
     }

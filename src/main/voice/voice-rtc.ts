@@ -68,6 +68,7 @@ export class VoiceRtc {
   readonly #framer: OpusFramer
   readonly #packetizer = new H264Packetizer()
   #connected = false
+  #takesVideo = false
   #closed = false
 
   constructor(
@@ -126,6 +127,11 @@ export class VoiceRtc {
     return this.#connected
   }
 
+  /** The answer kept the video: a browser without H.264 rejects it and gets JPEG on the socket. */
+  get takesVideo(): boolean {
+    return this.#takesVideo
+  }
+
   /** The offer, once every host candidate is in it. */
   async offer(): Promise<string> {
     await this.#pc.setLocalDescription(await this.#pc.createOffer())
@@ -144,6 +150,8 @@ export class VoiceRtc {
 
   async answer(sdp: string): Promise<void> {
     await this.#pc.setRemoteDescription({ type: 'answer', sdp })
+    const video = sdp.split(/^(?=m=)/m).find((section) => section.startsWith('m=video'))
+    this.#takesVideo = !!video && !video.startsWith('m=video 0 ') && !/^a=inactive/m.test(video)
   }
 
   /** The bot's PCM16 24 kHz voice. */
