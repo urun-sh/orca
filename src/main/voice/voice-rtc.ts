@@ -1,5 +1,6 @@
 // A voice call's WebRTC leg: this host is the browser's one peer. The bot's voice goes out as Opus
-// with in-band FEC, the avatar as H.264, captions on a data channel; the caller's mic comes back as
+// with in-band FEC, the avatar as H.264, the bot's shared screen (when the page asks) as a second
+// H.264 track on stream 'screen', captions on a data channel; the caller's mic comes back as
 // Opus and leaves as the bridge's PCM16 24 kHz. Signaling rides the call socket (no trickle: the offer
 // waits for host candidates, all a tailnet needs).
 import OpusScript from 'opusscript'
@@ -67,12 +68,15 @@ export class VoiceRtc {
   readonly #decoder = new OpusScript(PCM_RATE, 1, OpusScript.Application.VOIP, { wasm: false })
   readonly #framer: OpusFramer
   readonly #packetizer = new H264Packetizer()
+  // The bot's shared screen: its own stream, so the browser never holds it back to the avatar's voice.
+  readonly #screen: { track: MediaStreamTrack; packetizer: H264Packetizer } | null
   #connected = false
   #takesVideo = false
   #closed = false
 
   constructor(
     config: VoiceRtcConfig,
+    options: { screen: boolean },
     private readonly events: {
       /** The caller's mic, decoded. */
       mic: (pcm: Buffer) => void
@@ -98,6 +102,13 @@ export class VoiceRtc {
     // One stream id, so the browser lip-syncs the avatar's voice and video.
     this.#pc.addTransceiver(this.#voice, { direction: 'sendrecv' }).sender.streamId = 'bot'
     this.#pc.addTransceiver(this.#video, { direction: 'sendonly' }).sender.streamId = 'bot'
+    this.#screen = options.screen
+      ? { track: new MediaStreamTrack({ kind: 'video' }), packetizer: new H264Packetizer() }
+      : null
+    if (this.#screen) {
+      this.#pc.addTransceiver(this.#screen.track, { direction: 'sendonly' }).sender.streamId =
+        'screen'
+    }
     this.#captions = this.#pc.createDataChannel('captions', { ordered: true })
     this.#pc.onTrack.subscribe((track) => {
       if (track.kind !== 'audio') {
@@ -127,7 +138,8 @@ export class VoiceRtc {
     return this.#connected
   }
 
-  /** The answer kept the video: a browser without H.264 rejects it and gets JPEG on the socket. */
+  /** The answer kept every video (avatar and screen): a browser without H.264 rejects them and
+   *  gets JPEG on the socket. */
   get takesVideo(): boolean {
     return this.#takesVideo
   }
@@ -150,8 +162,10 @@ export class VoiceRtc {
 
   async answer(sdp: string): Promise<void> {
     await this.#pc.setRemoteDescription({ type: 'answer', sdp })
-    const video = sdp.split(/^(?=m=)/m).find((section) => section.startsWith('m=video'))
-    this.#takesVideo = !!video && !video.startsWith('m=video 0 ') && !/^a=inactive/m.test(video)
+    const videos = sdp.split(/^(?=m=)/m).filter((section) => section.startsWith('m=video'))
+    this.#takesVideo =
+      videos.length > 0 &&
+      videos.every((video) => !video.startsWith('m=video 0 ') && !/^a=inactive/m.test(video))
   }
 
   /** The bot's PCM16 24 kHz voice. */
@@ -165,6 +179,16 @@ export class VoiceRtc {
   sendVideo(accessUnit: Buffer): void {
     for (const packet of this.#packetizer.push(accessUnit)) {
       this.#video.writeRtp(packet)
+    }
+  }
+
+  /** One Annex-B H.264 access unit of the bot's shared screen; dropped on a leg without it. */
+  sendScreen(accessUnit: Buffer): void {
+    if (!this.#screen) {
+      return
+    }
+    for (const packet of this.#screen.packetizer.push(accessUnit)) {
+      this.#screen.track.writeRtp(packet)
     }
   }
 
