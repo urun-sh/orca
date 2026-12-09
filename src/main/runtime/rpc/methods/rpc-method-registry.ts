@@ -116,6 +116,7 @@ import { BOT_IMPORT_METHODS } from './bots-import'
 import { BOT_SHARE_METHODS } from './bots-share'
 import { BOT_SHARE_RECEIVE_METHODS } from './bots-share-receive'
 import { BOT_CONNECTORS_METHOD } from './bots-connectors'
+import { BOT_VOICE_LINK_METHOD } from './bots-voice-link'
 import { BOT_TOOLS_METHODS } from './bots-tools'
 import { BOT_TOOLS_HOST_MCP_METHODS } from './bots-tools-host-mcp'
 import { BOT_TOOLS_OWNED_SIGN_IN_METHODS } from './bots-tools-owned-sign-in'
@@ -191,6 +192,7 @@ const BOT_RPC_METHODS = [
   ...BOT_SHARE_METHODS,
   ...BOT_SHARE_RECEIVE_METHODS,
   BOT_CONNECTORS_METHOD,
+  BOT_VOICE_LINK_METHOD,
   ...BOT_TOOLS_METHODS,
   ...BOT_TOOLS_HOST_MCP_METHODS,
   ...BOT_TOOLS_OWNED_SIGN_IN_METHODS,

@@ -38,6 +38,7 @@ import {
   ensureDaemonSocketDir
 } from '../../../daemon/endpoint/publication/daemon-socket-endpoint-path'
 import { errorMessage } from '../../../../shared/errors/error-message'
+import { runtimeVoiceRoutes, setVoiceListener } from '../../../voice/voice-host'
 import {
   loadHostDescriptor,
   publishHostDescriptor
@@ -230,7 +231,8 @@ export class RuntimeRpcLifecycle extends RuntimeRpcWebSocketDispatch {
       ...(options.fallbackPort !== undefined ? { fallbackPort: options.fallbackPort } : {}),
       ...(options.preferPinnedPort ? { preferPinnedPort: true } : {}),
       ...(options.requirePinnedPort ? { requirePinnedPort: true } : {}),
-      fallbackLadder: wsFallbackPortLadder(this.wsPort)
+      fallbackLadder: wsFallbackPortLadder(this.wsPort),
+      routes: runtimeVoiceRoutes(this.runtime)
     })
     const mobileSocketWiring = this.ensureMobileSocketWiring(deviceRegistry, e2eeKeypair)
     this.detachWebSocketWiring = mobileSocketWiring.attachTransport(wsTransport, (ws) => {
@@ -247,10 +249,9 @@ export class RuntimeRpcLifecycle extends RuntimeRpcWebSocketDispatch {
       throw error
     }
     this.wsBoundHost = options.host
-    return {
-      transport: wsTransport,
-      endpoint: formatWsEndpoint(options.host, wsTransport.resolvedPort)
-    }
+    const endpoint = formatWsEndpoint(options.host, wsTransport.resolvedPort)
+    setVoiceListener(endpoint)
+    return { transport: wsTransport, endpoint }
   }
 
   // Direct/relay sockets share session wiring captured by brokers; swap transports within it during rebind or relay identity/binary/revocation state is lost.

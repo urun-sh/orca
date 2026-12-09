@@ -119,6 +119,17 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
     ]
   },
   {
+    path: ['bot', 'voice-link'],
+    summary:
+      'Mint a single-use link where the person you are answering in Slack talks to you by voice',
+    usage: 'orca bot voice-link [--json]',
+    allowedFlags: [...GLOBAL_FLAGS],
+    notes: [
+      'Run it from a Slack thread one person messaged you in, when they ask to talk (for example "let\'s talk"), and post the link in the thread. It opens once, within 10 minutes, for that person.',
+      'On the call, what they say reaches you in this thread as their messages; keep your final messages short and speakable, and they are spoken back.'
+    ]
+  },
+  {
     path: ['bot', 'connectors'],
     summary:
       'Show, per service, which tool to use, who it acts as, whether it is signed in, and where this bot is',
