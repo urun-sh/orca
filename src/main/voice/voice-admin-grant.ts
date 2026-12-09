@@ -9,7 +9,8 @@ const Verified = z.object({
   kind: z.literal('call').optional(),
   botId: z.string().optional()
 })
-const Minted = z.object({ url: z.string().url(), grant: z.string().min(1), expiresAt: z.string() })
+// The panel's own expiresAt is not read: a link lives as long as its warm call.
+const Minted = z.object({ url: z.string().url(), grant: z.string().min(1) })
 
 export type VoiceAdminPanel = {
   origin: string

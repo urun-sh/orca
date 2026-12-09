@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { verifyVoiceAdminGrant } from './voice-admin-grant'
+import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
 
 function panel(answer: () => Promise<Response>) {
   const calls: { url: string; init: RequestInit | undefined }[] = []
@@ -52,5 +52,29 @@ describe('verifyVoiceAdminGrant', () => {
     expect(call.calls[0].init?.body).toBe(JSON.stringify({ grant: 'c1.g', botId: 'bot-1' }))
     expect(await verifyVoiceAdminGrant(call.panel, 'c1.g', 'bot-2')).toBeNull()
     expect(await verifyVoiceAdminGrant(call.panel, 'c1.g')).toBeNull()
+  })
+})
+
+describe('mintVoiceCallLink', () => {
+  it("reads the panel's talk/link answer as it ships, with expiresAt in epoch ms", async () => {
+    const minted = panel(async () =>
+      Response.json(
+        {
+          url: 'https://admin.example/call/c1.g',
+          orcaUrl: 'https://orca.example/',
+          grant: 'c1.g',
+          botId: 'bot-1',
+          expiresAt: 1796806655929,
+          signsIn: false
+        },
+        { status: 201 }
+      )
+    )
+    const call = { botId: 'bot-1', botName: 'Surface', user: 'ana@urun.sh' }
+    expect(await mintVoiceCallLink(minted.panel, call)).toEqual({
+      url: 'https://admin.example/call/c1.g',
+      grant: 'c1.g'
+    })
+    expect(minted.calls[0].url).toBe('https://admin.example/api/v1/talk/link')
   })
 })
