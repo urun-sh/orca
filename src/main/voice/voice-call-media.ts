@@ -1,6 +1,6 @@
 // How a live call's media crosses this host: verbatim over the call socket, or, while the browser's
 // WebRTC leg is connected, the bot's voice, captions, avatar video and shared screen over that leg
-// and the caller's mic back from it. Bot frames are tagged binary after it acks
+// and the caller's mic and screen control (control and input frames) back from it. Bot frames are tagged binary after it acks
 // {type:'media',video:'h264'}: 0 PCM, 1 an avatar access unit, 2 a shared-screen access unit.
 import { setTimeout as delay } from 'node:timers/promises'
 import type { RawData, WebSocket } from 'ws'
@@ -35,6 +35,17 @@ export class VoiceRtcLeg {
     const bridge = this.#bridge
     if (bridge && bridge.readyState === bridge.OPEN) {
       bridge.send(pcm)
+    }
+  }
+
+  /** A frame from the caller's 'control' channel (taking the bot's shared screen, and input to it),
+   *  to the bot as the call socket would carry it; any other frame type stays here. */
+  control(text: string): void {
+    const bridge = this.#bridge
+    const bytes = Buffer.from(text)
+    const type = bytes.length <= SMALL_FRAME_BYTES ? parseBridgeFrame(bytes)?.type : undefined
+    if ((type === 'control' || type === 'input') && bridge && bridge.readyState === bridge.OPEN) {
+      bridge.send(text)
     }
   }
 
@@ -107,7 +118,8 @@ export async function openVoiceRtcLeg(
           `[voice] ${label}: WebRTC ${connected ? 'connected' : 'lost; on the call socket'}`
         )
         leg?.syncVideo()
-      }
+      },
+      control: (text) => leg?.control(text)
     })
     leg = new VoiceRtcLeg(rtc)
     browser.once('close', () => rtc.close())
