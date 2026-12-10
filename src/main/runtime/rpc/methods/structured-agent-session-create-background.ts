@@ -17,8 +17,9 @@ export async function createBackgroundStructuredAgentSession(
   const { newChatAdmissionExempt, ...createArgs } = args
   const created = await (newChatAdmissionExempt
     ? createStructuredAgentSessionForWorktree({ ...createArgs, publishTab: false })
-    : withNewChatAdmission({ sessionId: createArgs.envelope.sessionId }, () =>
-        createStructuredAgentSessionForWorktree({ ...createArgs, publishTab: false })
+    : withNewChatAdmission(
+        { sessionId: createArgs.envelope.sessionId, agent: createArgs.agent },
+        () => createStructuredAgentSessionForWorktree({ ...createArgs, publishTab: false })
       ))
   // Founding records every new chat as having a tab; this one has none for a restart to restore, yet
   // stays open, so orchestration mail still reaches it.

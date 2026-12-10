@@ -3,6 +3,11 @@ import {
   throwIfSignalAborted
 } from '../../../../../../shared/concurrency/abort-signal-reason'
 import { getStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import {
+  ACP_OVERFLOW_AGENTS,
+  acpOverflowCommand,
+  acpOverflowSessions
+} from './acp-overflow-sessions'
 import type { StructuredAgentSessionAdmissionEviction } from '../../../../../native-chat/agent-session-wire/termination/structured-agent-session-idle-sweep'
 
 /** Total live chat sessions the host runs before new chats wait for a free slot. */
@@ -56,8 +61,20 @@ export class NewChatAdmissionQueue {
     }
   ) {}
 
-  /** Runs `start` once a slot is free; a cancelled wait rejects with the signal's reason. */
-  async run<T>(start: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  /** Runs `start` once a slot is free; a cancelled wait rejects with the signal's reason. A start
+   *  that `overflow` accepts when it would wait runs at once and holds no slot. */
+  async run<T>(
+    start: () => Promise<T>,
+    signal?: AbortSignal,
+    overflow?: () => boolean
+  ): Promise<T> {
+    throwIfSignalAborted(signal)
+    if ((this.waiters.length > 0 || !this.hasFreeSlot()) && overflow?.()) {
+      this.log(
+        `new chat overflows: ${this.liveCount()} live agent sessions at admission cap ${this.deps.cap()}`
+      )
+      return start()
+    }
     await this.admit(signal)
     try {
       // The wait can end before the start does; never launch one the caller already cancelled.
@@ -190,7 +207,14 @@ export class NewChatAdmissionQueue {
 
 const newChatAdmissionQueue = new NewChatAdmissionQueue({
   cap: () => newChatAdmissionCap(),
-  liveCount: () => getStructuredAgentSessionHost()?.chatSessionCount() ?? 0,
+  liveCount: () => {
+    const host = getStructuredAgentSessionHost()
+    if (!host) {
+      return 0
+    }
+    const overflowing = host.loadedSessionIds().filter((id) => acpOverflowSessions.has(id)).length
+    return host.chatSessionCount() - overflowing
+  },
   evictIdle: async () =>
     (await getStructuredAgentSessionHost()?.evictForAdmission(
       NEW_CHAT_ADMISSION_EVICT_IDLE_MS
@@ -209,6 +233,8 @@ export function withNewChatAdmission<T>(
     signals?: readonly (AbortSignal | undefined)[]
     /** Set when the start never waits: a Home Chat, or the bot or its automation is tagged LTX. */
     exempt?: true
+    /** The chat's agent; with ORCA_ACP_OVERFLOW_COMMAND set, an omp chat that would wait overflows. */
+    agent?: string
   },
   start: () => Promise<T>
 ): Promise<T> {
@@ -225,5 +251,13 @@ export function withNewChatAdmission<T>(
     (signal): signal is AbortSignal => signal !== undefined
   )
   const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
-  return newChatAdmissionQueue.run(start, signal)
+  const { sessionId, agent } = args
+  const overflow =
+    sessionId && agent && ACP_OVERFLOW_AGENTS.has(agent) && acpOverflowCommand()
+      ? () => {
+          acpOverflowSessions.add(sessionId)
+          return true
+        }
+      : undefined
+  return newChatAdmissionQueue.run(start, signal, overflow)
 }

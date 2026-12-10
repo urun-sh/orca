@@ -52,6 +52,25 @@ describe('NewChatAdmissionQueue', () => {
     expect(host.log).not.toHaveBeenCalled()
   })
 
+  it('runs an overflowing start at the cap at once without taking a slot', async () => {
+    const { host, queue } = hostAt(20)
+    const overflow = vi.fn(() => true)
+
+    await expect(queue.run(async () => 'remote', undefined, overflow)).resolves.toBe('remote')
+    expect(overflow).toHaveBeenCalledOnce()
+    host.live = 19
+    // The overflow start held no slot, so the freed one admits the next start at once.
+    await expect(queue.run(async () => 'local')).resolves.toBe('local')
+  })
+
+  it('never asks to overflow a start below the cap', async () => {
+    const { queue } = hostAt(19)
+    const overflow = vi.fn(() => true)
+
+    await expect(queue.run(async () => 'local', undefined, overflow)).resolves.toBe('local')
+    expect(overflow).not.toHaveBeenCalled()
+  })
+
   it('queues a start at the cap instead of refusing or launching it', async () => {
     const { host, queue } = hostAt(20)
     const launch = vi.fn(async () => 'started')

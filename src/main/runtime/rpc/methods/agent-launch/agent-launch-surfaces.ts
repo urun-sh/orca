@@ -109,6 +109,7 @@ export function agentLaunchSurfaceFactory(
         {
           sessionId,
           signals: [signal, context.signal],
+          agent,
           ...(context.newChatAdmissionExempt ? { exempt: true } : {})
         },
         create
