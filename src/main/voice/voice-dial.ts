@@ -3,11 +3,13 @@
 import type { RawData, WebSocket } from 'ws'
 import { parseBridgeFrame } from './voice-call-liveness'
 import type { VoiceBridges } from './voice-bridge'
+import { holdCallHost } from './voice-call-hosts'
 
 export type VoiceDialDeps = {
   bridges: VoiceBridges
-  /** Asks the bot's chat to run `/urun-live bridge <url> <by>`; rejects when the chat refuses. */
-  startBridge: (botId: string, url: string, by: string) => Promise<void>
+  /** Asks the bot's chat to run `/urun-live bridge <url> <by>`; resolves with that chat's session id,
+   *  rejects when the chat refuses. */
+  startBridge: (botId: string, url: string, by: string) => Promise<string>
   /** Types `/computer on|off` into the bot's chat; rejects when the chat refuses. */
   setComputer: (botId: string, on: boolean) => Promise<void>
   /** Stops the bot chat's agent unless it is mid-turn, so the next bridge command starts one with
@@ -109,8 +111,9 @@ export async function dialBot(
   const join = async (): Promise<{ peer: WebSocket } | { failed: string; retry: boolean }> => {
     const bridge = deps.bridges.mint()
     const off = dialer.onGone(bridge.cancel)
+    let host: string
     try {
-      await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
+      host = await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
     } catch (error) {
       bridge.cancel()
       off()
@@ -122,6 +125,7 @@ export async function dialBot(
     if (!peer) {
       return { failed: `${bot.name} did not join the call within 30 s`, retry: true }
     }
+    holdCallHost(host, peer)
     watchComputer(peer, (on) => {
       deps.setComputer(bot.id, on).catch((error: unknown) => {
         const state = on ? 'on' : 'off'

@@ -16,6 +16,7 @@ import {
 } from '../mcp-servers/session-mcp-launch'
 import { sessionHostMcpDelivered } from '../mcp-servers/session-host-mcp-delivery'
 import { ompExtensionsLaunches } from '../omp/omp-extensions-revision'
+import { hostsLiveCall } from '../voice/voice-call-hosts'
 import { createBotTurnContext } from './bot-turn-context'
 import type { TurnEndedVerdict } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import type { BotChatJournal } from './bot-turn-rows'
@@ -208,9 +209,12 @@ export function botStructuredSessionWiring(deps: {
       return tools
     },
     // A bot's omp also restarts at rest for extensions changed since it launched (a voice call
-    // needs the current urun-live).
+    // needs the current urun-live), but never while it runs a live call: that would hang it up.
     launchTools: {
       changed: async (sessionId) => {
+        if (hostsLiveCall(sessionId)) {
+          return false
+        }
         const launched = launchedTools.get(sessionId)
         return (
           (launched !== undefined &&
@@ -219,6 +223,9 @@ export function botStructuredSessionWiring(deps: {
         )
       },
       outdated: (sessionId) => {
+        if (hostsLiveCall(sessionId)) {
+          return false
+        }
         const launched = launchedTools.get(sessionId)
         return (
           (launched !== undefined && sessionLaunchToolsOutdated(launched)) ||

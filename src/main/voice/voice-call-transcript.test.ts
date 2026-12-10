@@ -99,6 +99,7 @@ describe('call transcripts', () => {
           extension.send(said('bot', 'Hi Ana.'))
           extension.close(1000)
         })
+        return 'chat-1'
       },
       setComputer: async () => {},
       restartAgent: async () => true,

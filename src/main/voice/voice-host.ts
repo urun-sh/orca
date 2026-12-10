@@ -44,7 +44,7 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
       const text = `/urun-live bridge ${url} ${by}`
       // 'now': a busy bot still takes the call at once instead of after its running turn.
       const chats = runtimeBotChats(runtime)
-      chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now'))
+      return chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now')).sessionId
     },
     setComputer: async (botId, on) => {
       // Lazy for the same reason as startBridge's.

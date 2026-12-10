@@ -4,6 +4,7 @@ import type { Duplex } from 'node:stream'
 import { WebSocket as WsClient, type WebSocket } from 'ws'
 import { describe, expect, it } from 'vitest'
 import { VoiceBridges } from './voice-bridge'
+import { hostsLiveCall } from './voice-call-hosts'
 import { createVoiceRoutes } from './voice-routes'
 
 function upgradeRequest(
@@ -58,7 +59,7 @@ describe('voice bridge', () => {
     const routes = createVoiceRoutes({
       bridges,
       listenerPort: () => 6768,
-      startBridge: async () => {},
+      startBridge: async () => 'chat-1',
       setComputer: async () => {},
       restartAgent: async () => true,
       admin: {
@@ -110,6 +111,7 @@ describe('voice bridge', () => {
               )
             )
           })
+          return 'chat-1'
         },
         setComputer: async () => {},
         restartAgent,
@@ -204,6 +206,14 @@ describe('voice bridge', () => {
     await expect.poll(() => computer).toEqual([true, false])
     close()
   })
+
+  it('holds the chat running the bridge as a live call host until the bot leg closes', async () => {
+    const { bot, close } = await liveCall()
+    expect(hostsLiveCall('chat-1')).toBe(true)
+    bot.close()
+    await expect.poll(() => hostsLiveCall('chat-1')).toBe(false)
+    close()
+  })
 })
 
 /** A call to bot Ada through real sockets, live once the extension's `ready` reaches the browser. */
@@ -220,6 +230,7 @@ async function liveCall() {
         socket.send(JSON.stringify({ type: 'ready', sessionId: 's-1' }))
         extension.resolve(socket)
       })
+      return 'chat-1'
     },
     setComputer: async (_botId, on) => {
       computer.push(on)
