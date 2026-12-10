@@ -1,5 +1,5 @@
-// A call's words, posted to the Slack thread its link was asked from: what is new each minute, the
-// rest at hang-up, then the whole call as a .txt file.
+// A call's words, spoken and typed in its chat, posted to the Slack thread its link was asked from:
+// what is new each minute, the rest at hang-up, then the whole call as a .txt file.
 import type { WebSocket } from 'ws'
 import { parseBridgeFrame } from './voice-call-liveness'
 
@@ -13,7 +13,8 @@ export type VoiceTranscriptThread = {
   attach: (file: { name: string; text: string; comment: string }) => Promise<void>
 }
 
-type Line = { who: 'you' | 'bot'; text: string }
+// A chat line is one message, whole as it arrives; speech grows by deltas.
+type Line = { who: 'you' | 'bot'; text: string; chat?: true }
 
 /** How the caller is named in the thread: an email's name, never a Slack user id. */
 export function callerSpeakerName(by: string): string {
@@ -49,8 +50,9 @@ export function transcriptPosts(lines: string[], max = VOICE_TRANSCRIPT_POST_CHA
   return post ? [...posts, post] : posts
 }
 
-/** Collects the bridge's transcript deltas into turns and posts what is new every `everyMs`, the
- *  rest once the bot leg closes, then the whole call as a file. All go out one at a time, in order. */
+/** Collects the bridge's transcript deltas into turns, beside the call's chat messages (the bot's
+ *  `chat {who, text}`, the caller's included), and posts what is new every `everyMs`, the rest once
+ *  the bot leg closes, then the whole call as a file. All go out one at a time, in order. */
 export function postCallTranscript(
   bridge: WebSocket,
   call: { label: string; caller: string; botName: string },
@@ -72,7 +74,10 @@ export function postCallTranscript(
     lines
       .map((line) => ({ ...line, text: line.text.trim() }))
       .filter((line) => line.text)
-      .map((line) => `${line.who === 'you' ? call.caller : call.botName}: ${line.text}`)
+      .map(
+        (line) =>
+          `${line.who === 'you' ? call.caller : call.botName}${line.chat ? ' (chat)' : ''}: ${line.text}`
+      )
   const flush = (): void => {
     const fresh = turns
       .slice(posted.turn)
@@ -87,7 +92,8 @@ export function postCallTranscript(
   }
   bridge.on('message', (data, isBinary) => {
     const frame = isBinary ? null : parseBridgeFrame(data)
-    if (frame?.type !== 'transcript' || typeof frame.text !== 'string') {
+    const isChat = frame?.type === 'chat'
+    if ((frame?.type !== 'transcript' && !isChat) || typeof frame?.text !== 'string') {
       return
     }
     const who = frame.who === 'bot' ? 'bot' : frame.who === 'you' ? 'you' : null
@@ -95,7 +101,9 @@ export function postCallTranscript(
       return
     }
     const last = turns.at(-1)
-    if (last?.who === who) {
+    if (isChat) {
+      turns.push({ who, text: frame.text, chat: true })
+    } else if (last?.who === who && !last.chat) {
       last.text += frame.text
     } else {
       turns.push({ who, text: frame.text })

@@ -15,13 +15,14 @@ import { createVoiceRoutes } from './voice-routes'
 
 const said = (who: string, text: string): string =>
   JSON.stringify({ type: 'transcript', who, text })
+const typed = (who: string, text: string): string => JSON.stringify({ type: 'chat', who, text })
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
 describe('call transcripts', () => {
-  it('post only what is new each minute, the rest at hang-up, then the whole call as a file', async () => {
+  it('post only what is new each minute, the rest at hang-up, then the whole call as a file, chat beside speech', async () => {
     vi.useFakeTimers({ now: new Date('2026-07-01T21:00:00Z') })
     const bridge = new EventEmitter()
     const sent: string[] = []
@@ -50,18 +51,22 @@ describe('call transcripts', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     // A quiet minute posts nothing.
     await vi.advanceTimersByTimeAsync(60_000)
-    bridge.emit('message', Buffer.from(said('you', 'Thanks, bye.')), false)
+    bridge.emit('message', Buffer.from(said('you', 'Thanks,')), false)
+    // A chat message is its own line, and the speech around it never runs into it.
+    bridge.emit('message', Buffer.from(typed('you', 'https://a.example/b')), false)
+    bridge.emit('message', Buffer.from(typed('bot', 'https://a.example/c')), false)
+    bridge.emit('message', Buffer.from(said('you', ' bye.')), false)
     bridge.emit('close')
     await vi.runAllTimersAsync()
     expect(sent).toEqual([
       'keegan: What are you working on?\nCEO: The voice',
       'CEO: link fix.',
-      'keegan: Thanks, bye.'
+      'keegan: Thanks,\nkeegan (chat): https://a.example/b\nCEO (chat): https://a.example/c\nkeegan: bye.'
     ])
     expect(files).toEqual([
       {
         name: 'CEO-call-2026-07-01T21-00Z.txt',
-        text: 'Call with CEO by keegan, 2026-07-01T21:00:00.000Z to 2026-07-01T21:03:00.000Z\n\nkeegan: What are you working on?\nCEO: The voice link fix.\nkeegan: Thanks, bye.\n'
+        text: 'Call with CEO by keegan, 2026-07-01T21:00:00.000Z to 2026-07-01T21:03:00.000Z\n\nkeegan: What are you working on?\nCEO: The voice link fix.\nkeegan: Thanks,\nkeegan (chat): https://a.example/b\nCEO (chat): https://a.example/c\nkeegan: bye.\n'
       }
     ])
   })
