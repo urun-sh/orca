@@ -14,6 +14,8 @@ const BRIDGE_TAG_SCREEN = 2
 const SMALL_FRAME_BYTES = 16 * 1024
 // Host candidates gather in milliseconds; the call must not wait on a leg that never offers.
 const OFFER_TIMEOUT_MS = 5_000
+// Text frames a call socket keeps until pipeCall takes it; a page or bot sends a few in that time.
+const EARLY_FRAMES_MAX = 64
 
 type VideoCodec = 'h264' | 'jpeg'
 
@@ -100,13 +102,30 @@ export class VoiceRtcLeg {
 }
 
 /** The call's WebRTC leg, its offer already on the call socket; null when this host cannot open
- *  one, so the call stays on the socket. The browser answers with {type:'rtc.answer',sdp} and gives
- *  up with {type:'rtc.close'}. */
+ *  one, or the caller's grant (`verifying`, null when refused) is not accepted, so the call stays
+ *  on the socket. The leg gathers while the grant is checked; the offer waits for it. The browser
+ *  answers with {type:'rtc.answer',sdp} and gives up with {type:'rtc.close'}. One log line says
+ *  how long each step took. */
 export async function openVoiceRtcLeg(
   browser: WebSocket,
-  label: string,
-  options: { screen: boolean }
+  label: () => string,
+  options: { screen: boolean },
+  verifying: Promise<unknown>
 ): Promise<VoiceRtcLeg | null> {
+  const startedAt = Date.now()
+  const times: { verified?: number; built?: number; host?: number; gathered?: number } = {}
+  const admitted = verifying.then(
+    (grant) => {
+      times.verified = Date.now()
+      return grant !== null
+    },
+    () => false
+  )
+  const steps = (): string => {
+    const since = (stamp?: number, from?: number): string =>
+      stamp === undefined || from === undefined ? 'none' : `${stamp - from} ms`
+    return `verify ${since(times.verified, startedAt)}, peer ${since(times.built, startedAt)}, gather ${since(times.gathered, times.built)} (host ${since(times.host, times.built)})`
+  }
   let leg: VoiceRtcLeg | null = null
   try {
     // Loaded on the first WebRTC call: the runtime listener starts without it.
@@ -115,19 +134,23 @@ export async function openVoiceRtcLeg(
       mic: (pcm) => leg?.mic(pcm),
       connected: (connected) => {
         console.warn(
-          `[voice] ${label}: WebRTC ${connected ? 'connected' : 'lost; on the call socket'}`
+          `[voice] ${label()}: WebRTC ${connected ? 'connected' : 'lost; on the call socket'}`
         )
         leg?.syncVideo()
       },
       control: (text) => leg?.control(text)
     })
+    times.built = Date.now()
     leg = new VoiceRtcLeg(rtc)
+    if (browser.readyState !== browser.OPEN) {
+      throw new Error('the caller left while the leg opened')
+    }
     browser.once('close', () => rtc.close())
     browser.on('message', (data, isBinary) => {
       const frame = smallFrame(data, isBinary)
       if (frame?.type === 'rtc.answer' && typeof frame.sdp === 'string') {
         rtc.answer(frame.sdp).catch((error: unknown) => {
-          console.warn(`[voice] ${label}: WebRTC answer refused: ${String(error)}`)
+          console.warn(`[voice] ${label()}: WebRTC answer refused: ${String(error)}`)
           rtc.close()
         })
       } else if (frame?.type === 'rtc.close') {
@@ -141,12 +164,22 @@ export async function openVoiceRtcLeg(
         throw new Error(`no ICE candidates within ${OFFER_TIMEOUT_MS} ms`)
       })
     ])
+    times.gathered = Date.now()
+    times.host = rtc.firstCandidateAt.get('host')
+    if (!(await admitted)) {
+      throw new Error('the caller was not admitted')
+    }
     if (browser.readyState === browser.OPEN) {
       browser.send(JSON.stringify({ type: 'rtc.offer', sdp }))
     }
+    console.warn(
+      `[voice] ${label()}: offer ${Date.now() - startedAt} ms after the start frame; ${steps()}`
+    )
     return leg
   } catch (error) {
-    console.warn(`[voice] ${label}: no WebRTC leg, staying on the call socket: ${String(error)}`)
+    console.warn(
+      `[voice] ${label()}: no WebRTC leg, staying on the call socket: ${String(error)}; ${steps()}`
+    )
     leg?.rtc.close()
     return null
   }
@@ -156,10 +189,39 @@ function smallFrame(data: RawData, isBinary: boolean): Record<string, unknown> |
   return !isBinary && (data as Buffer).length <= SMALL_FRAME_BYTES ? parseBridgeFrame(data) : null
 }
 
-/** Frames both ways, through the WebRTC leg where it carries them; either side closing or failing
- *  closes the other. */
-export function pipeCall(browser: WebSocket, bridge: WebSocket, leg: VoiceRtcLeg | null): void {
-  browser.on('message', (data, isBinary) => {
+/** A call socket's text frames held from now until pipeCall takes it: the caller answers ready and
+ *  the bot speaks while the WebRTC leg may still be settling. */
+export class EarlyFrames {
+  readonly #frames: { data: RawData; isBinary: boolean }[] = []
+  readonly #hold = (data: RawData, isBinary: boolean): void => {
+    if (!isBinary && this.#frames.length < EARLY_FRAMES_MAX) {
+      this.#frames.push({ data, isBinary })
+    }
+  }
+
+  constructor(readonly socket: WebSocket) {
+    socket.on('message', this.#hold)
+  }
+
+  /** Stops holding: `listener` gets the held frames now, then every later one. */
+  release(listener: (data: RawData, isBinary: boolean) => void): void {
+    this.socket.off('message', this.#hold)
+    for (const frame of this.#frames.splice(0)) {
+      listener(frame.data, frame.isBinary)
+    }
+    this.socket.on('message', listener)
+  }
+}
+
+/** Frames both ways, through the WebRTC leg where it carries them, starting with those held since
+ *  pickup; either side closing or failing closes the other. */
+export function pipeCall(
+  early: { browser: EarlyFrames; bridge: EarlyFrames },
+  leg: VoiceRtcLeg | null
+): void {
+  const browser = early.browser.socket
+  const bridge = early.bridge.socket
+  early.browser.release((data, isBinary) => {
     const type = leg ? smallFrame(data, isBinary)?.type : undefined
     // The leg's own signaling stays here.
     if (
@@ -169,7 +231,7 @@ export function pipeCall(browser: WebSocket, bridge: WebSocket, leg: VoiceRtcLeg
       bridge.send(data, { binary: isBinary })
     }
   })
-  bridge.on('message', (data, isBinary) => {
+  early.bridge.release((data, isBinary) => {
     const out = leg ? leg.fromBot(data, isBinary) : data
     if (out !== null && browser.readyState === browser.OPEN) {
       browser.send(out, { binary: isBinary })

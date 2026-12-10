@@ -12,7 +12,7 @@ import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websock
 import type { VoiceGrant } from './voice-admin-grant'
 import { VOICE_BRIDGE_PATH_PREFIX } from './voice-bridge'
 import { keepAlive, watchLiveCall } from './voice-call-liveness'
-import { openVoiceRtcLeg, pipeCall } from './voice-call-media'
+import { EarlyFrames, openVoiceRtcLeg, pipeCall } from './voice-call-media'
 import { VoiceCallThreads, type VoiceTranscriptThread } from './voice-call-transcript'
 import { dialBot, socketDialer, type VoiceDialDeps, type VoiceDialResult } from './voice-dial'
 import { VOICE_WARM_TTL_MS, VoiceWarms } from './voice-prewarm'
@@ -229,7 +229,14 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
       end('expected a start frame within 10 s')
       return
     }
-    const verified = await deps.admin.verify(start.grant, start.botId)
+    // The page answers the bot's ready at once (a click 0.4 s in), maybe before the call is piped.
+    const earlyBrowser = new EarlyFrames(ws)
+    const verifying = deps.admin.verify(start.grant, start.botId)
+    // ICE and DTLS settle while the grant is checked and the bot dials; the offer waits for the check.
+    const rtcLeg = start.rtc
+      ? openVoiceRtcLeg(ws, () => label, { screen: start.screen === true }, verifying)
+      : Promise.resolve(null)
+    const verified = await verifying
     if (!verified) {
       end('the admin panel did not accept this grant')
       return
@@ -240,10 +247,6 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
       return
     }
     label = `call to ${bot.name} by ${verified.by}`
-    // ICE and DTLS settle while the bot dials.
-    const rtcLeg = start.rtc
-      ? openVoiceRtcLeg(ws, label, { screen: start.screen === true })
-      : Promise.resolve(null)
     const port = deps.listenerPort()
     if (port === null) {
       end('this Orca does not know its listener port')
@@ -277,6 +280,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
       end(joined.failed)
       return
     }
+    const earlyBridge = new EarlyFrames(joined.peer)
     if (ws.readyState !== ws.OPEN) {
       console.warn(`[voice] ${label}: the caller hung up before it went live`)
       joined.peer.close(1000)
@@ -286,7 +290,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     console.warn(`[voice] ${label} live after ${liveAt - openedAt} ms`)
     watchLiveCall({ label, botName: bot.name, liveAt }, ws, joined.peer)
     threads.attach(start.grant, joined.peer, { label, by: verified.by, botName: bot.name })
-    pipeCall(ws, joined.peer, await rtcLeg)
+    pipeCall({ browser: earlyBrowser, bridge: earlyBridge }, await rtcLeg)
   }
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): boolean => {

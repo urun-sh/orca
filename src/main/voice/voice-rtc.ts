@@ -74,6 +74,8 @@ export class VoiceRtc {
   #connected = false
   #takesVideo = false
   #closed = false
+  // When the first candidate of each type came in, for the call's timing log.
+  readonly firstCandidateAt = new Map<string, number>()
 
   constructor(
     config: VoiceRtcConfig,
@@ -141,6 +143,12 @@ export class VoiceRtc {
       if (connected !== this.#connected && !this.#closed) {
         this.#connected = connected
         this.events.connected(connected)
+      }
+    })
+    this.#pc.onIceCandidate.subscribe((candidate) => {
+      const type = candidate && / typ (\w+)/.exec(candidate.candidate)?.[1]
+      if (type && !this.firstCandidateAt.has(type)) {
+        this.firstCandidateAt.set(type, Date.now())
       }
     })
   }

@@ -4,6 +4,8 @@
 import { z } from 'zod'
 
 const PANEL_TIMEOUT_MS = 5_000
+// A verify that timed out or met a 5xx is asked once more: the panel's latency has a tail.
+const VERIFY_ATTEMPTS = 2
 const Verified = z.object({
   by: z.string().min(1).max(320),
   kind: z.literal('call').optional(),
@@ -20,17 +22,52 @@ export type VoiceAdminPanel = {
 
 export type VoiceGrant = { by: string; kind: 'admin' | 'call' }
 
+class PanelError extends Error {
+  constructor(
+    message: string,
+    readonly retryable: boolean
+  ) {
+    super(message)
+  }
+}
+
 async function askPanel(panel: VoiceAdminPanel, path: string, body: object): Promise<unknown> {
-  const response = await (panel.fetch ?? fetch)(new URL(path, panel.origin), {
-    method: 'POST',
-    headers: { authorization: `Bearer ${panel.botToken}`, 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(PANEL_TIMEOUT_MS)
-  })
+  let response: Response
+  try {
+    response = await (panel.fetch ?? fetch)(new URL(path, panel.origin), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${panel.botToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PANEL_TIMEOUT_MS)
+    })
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === 'TimeoutError'
+    throw new PanelError(
+      timedOut ? `no answer within ${PANEL_TIMEOUT_MS} ms` : `unreachable: ${String(error)}`,
+      true
+    )
+  }
   if (!response.ok) {
-    throw new Error(`the admin panel answered ${response.status}`)
+    throw new PanelError(`the admin panel answered ${response.status}`, response.status >= 500)
   }
   return response.json()
+}
+
+async function askPanelToVerify(panel: VoiceAdminPanel, body: object): Promise<unknown> {
+  for (let attempt = 1; ; attempt++) {
+    const startedAt = Date.now()
+    try {
+      return await askPanel(panel, '/api/v1/talk/verify', body)
+    } catch (error) {
+      const retry = error instanceof PanelError && error.retryable && attempt < VERIFY_ATTEMPTS
+      console.warn(
+        `[voice] grant verify ${attempt} of ${VERIFY_ATTEMPTS} failed after ${Date.now() - startedAt} ms: ${error instanceof Error ? error.message : String(error)}${retry ? '; asking again' : ''}`
+      )
+      if (!retry) {
+        throw error
+      }
+    }
+  }
 }
 
 /** Whom the panel says a grant names, and what it allows; null for anything else, failures
@@ -44,16 +81,22 @@ export async function verifyVoiceAdminGrant(
     return null
   }
   try {
-    const verified = Verified.safeParse(
-      await askPanel(panel, '/api/v1/talk/verify', { grant, ...(botId ? { botId } : {}) })
-    ).data
+    const answer = await askPanelToVerify(panel, { grant, ...(botId ? { botId } : {}) })
+    const verified = Verified.safeParse(answer).data
     if (!verified) {
+      console.warn(
+        '[voice] grant verify: the admin panel sent back an answer this Orca cannot read'
+      )
       return null
     }
     if (verified.kind !== 'call') {
       return { by: verified.by, kind: 'admin' }
     }
-    return botId && verified.botId === botId ? { by: verified.by, kind: 'call' } : null
+    if (botId && verified.botId === botId) {
+      return { by: verified.by, kind: 'call' }
+    }
+    console.warn(`[voice] grant verify: the call grant is for another bot than ${botId ?? 'none'}`)
+    return null
   } catch {
     return null
   }
