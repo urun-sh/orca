@@ -14,6 +14,8 @@ const BRIDGE_TAG_SCREEN = 2
 const SMALL_FRAME_BYTES = 16 * 1024
 // Host candidates gather in milliseconds; the call must not wait on a leg that never offers.
 const OFFER_TIMEOUT_MS = 5_000
+// Text frames a call socket keeps until pipeCall takes it; a page or bot sends a few in that time.
+const EARLY_FRAMES_MAX = 64
 
 type VideoCodec = 'h264' | 'jpeg'
 
@@ -156,10 +158,39 @@ function smallFrame(data: RawData, isBinary: boolean): Record<string, unknown> |
   return !isBinary && (data as Buffer).length <= SMALL_FRAME_BYTES ? parseBridgeFrame(data) : null
 }
 
-/** Frames both ways, through the WebRTC leg where it carries them; either side closing or failing
- *  closes the other. */
-export function pipeCall(browser: WebSocket, bridge: WebSocket, leg: VoiceRtcLeg | null): void {
-  browser.on('message', (data, isBinary) => {
+/** A call socket's text frames held from now until pipeCall takes it: the caller answers ready and
+ *  the bot speaks while the WebRTC leg may still be settling. */
+export class EarlyFrames {
+  readonly #frames: { data: RawData; isBinary: boolean }[] = []
+  readonly #hold = (data: RawData, isBinary: boolean): void => {
+    if (!isBinary && this.#frames.length < EARLY_FRAMES_MAX) {
+      this.#frames.push({ data, isBinary })
+    }
+  }
+
+  constructor(readonly socket: WebSocket) {
+    socket.on('message', this.#hold)
+  }
+
+  /** Stops holding: `listener` gets the held frames now, then every later one. */
+  release(listener: (data: RawData, isBinary: boolean) => void): void {
+    this.socket.off('message', this.#hold)
+    for (const frame of this.#frames.splice(0)) {
+      listener(frame.data, frame.isBinary)
+    }
+    this.socket.on('message', listener)
+  }
+}
+
+/** Frames both ways, through the WebRTC leg where it carries them, starting with those held since
+ *  pickup; either side closing or failing closes the other. */
+export function pipeCall(
+  early: { browser: EarlyFrames; bridge: EarlyFrames },
+  leg: VoiceRtcLeg | null
+): void {
+  const browser = early.browser.socket
+  const bridge = early.bridge.socket
+  early.browser.release((data, isBinary) => {
     const type = leg ? smallFrame(data, isBinary)?.type : undefined
     // The leg's own signaling stays here.
     if (
@@ -169,7 +200,7 @@ export function pipeCall(browser: WebSocket, bridge: WebSocket, leg: VoiceRtcLeg
       bridge.send(data, { binary: isBinary })
     }
   })
-  bridge.on('message', (data, isBinary) => {
+  early.bridge.release((data, isBinary) => {
     const out = leg ? leg.fromBot(data, isBinary) : data
     if (out !== null && browser.readyState === browser.OPEN) {
       browser.send(out, { binary: isBinary })
