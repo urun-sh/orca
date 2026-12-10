@@ -263,6 +263,13 @@ export class VoiceRtc {
     return this.#pc.localDescription?.sdp ?? ''
   }
 
+  /** A new offer with fresh ICE credentials and candidates, for a page whose path dropped: the
+   *  tracks and data channels carry on once it answers. */
+  restartIce(): Promise<string> {
+    this.#pc.restartIce()
+    return this.offer()
+  }
+
   async answer(sdp: string): Promise<void> {
     await this.#pc.setRemoteDescription({ type: 'answer', sdp })
   }
