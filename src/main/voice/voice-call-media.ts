@@ -105,7 +105,10 @@ export class VoiceRtcLeg {
 
 /** The call's WebRTC leg, its offer, ICE servers and camera transceiver's mid already on the call
  *  socket as {type:'rtc.offer',sdp,iceServers,camera}; the browser answers with
- *  {type:'rtc.answer',sdp}. Rejects when this host cannot open one: the call then has no media. */
+ *  {type:'rtc.answer',sdp}. A page whose media path drops sends {type:'rtc.restart'}, answers the
+ *  {type:'rtc.offer',sdp,restart:true} that comes back and adds the TURN relays that follow as
+ *  {type:'rtc.candidate',candidate}; a page leaving the call sends {type:'rtc.report',reason,stats},
+ *  which is logged. Rejects when this host cannot open one: the call then has no media. */
 export async function openVoiceRtcLeg(
   browser: WebSocket,
   label: string,
@@ -122,17 +125,53 @@ export async function openVoiceRtcLeg(
       console.warn(`[voice] ${label}: WebRTC ${connected ? 'connected' : 'lost'}`)
     },
     control: (text) => leg?.control(text),
-    camera: (accessUnit) => leg?.camera(accessUnit)
+    camera: (accessUnit) => leg?.camera(accessUnit),
+    candidate: (candidate) => {
+      if (browser.readyState === browser.OPEN) {
+        browser.send(JSON.stringify({ type: 'rtc.candidate', candidate }))
+      }
+    }
   })
   leg = new VoiceRtcLeg(rtc)
   browser.once('close', () => rtc.close())
+  // From a restart's ask until its answer: an ask meanwhile would replace the offer the page answers.
+  let restarting = false
   browser.on('message', (data, isBinary) => {
     const frame = smallFrame(data, isBinary)
     if (frame?.type === 'rtc.answer' && typeof frame.sdp === 'string') {
-      rtc.answer(frame.sdp).catch((error: unknown) => {
-        console.warn(`[voice] ${label}: WebRTC answer refused: ${String(error)}`)
-        browser.close(1011, 'WebRTC answer refused')
-      })
+      rtc
+        .answer(frame.sdp)
+        .then((applied) => {
+          if (!applied) {
+            console.warn(`[voice] ${label}: WebRTC answer ignored: no offer waits on it`)
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn(`[voice] ${label}: WebRTC answer refused: ${String(error)}`)
+          browser.close(1011, 'WebRTC answer refused')
+        })
+        .finally(() => {
+          restarting = false
+        })
+    } else if (frame?.type === 'rtc.restart' && !restarting) {
+      // The page lost its media path but kept the socket: fresh candidates, same call.
+      restarting = true
+      console.warn(`[voice] ${label}: WebRTC ICE restart asked`)
+      rtc
+        .restartIce()
+        .then((sdp) => {
+          if (browser.readyState === browser.OPEN) {
+            browser.send(JSON.stringify({ type: 'rtc.offer', sdp, restart: true }))
+          }
+        })
+        .catch((error: unknown) => {
+          restarting = false
+          console.warn(`[voice] ${label}: WebRTC ICE restart failed: ${String(error)}`)
+        })
+    } else if (frame?.type === 'rtc.report') {
+      console.warn(
+        `[voice] ${label}: page left the call (${String(frame.reason)}): ${JSON.stringify(frame.stats ?? null)}`
+      )
     }
   })
   try {

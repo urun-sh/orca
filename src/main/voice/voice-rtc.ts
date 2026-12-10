@@ -143,6 +143,7 @@ export class VoiceRtc {
   readonly #camera: RTCRtpTransceiver
   #connected = false
   #closed = false
+  #restarted = false
 
   constructor(
     config: VoiceRtcConfig,
@@ -158,6 +159,9 @@ export class VoiceRtc {
       control: (text: string) => void
       /** One Annex-B H.264 access unit of the caller's camera, the first a keyframe. */
       camera: (accessUnit: Buffer) => void
+      /** A candidate an ICE restart gathered after its answer: werift leaves TURN relays out of a
+       *  restart offer and trickles them once the answer commits it. */
+      candidate: (candidate: { candidate: string; sdpMid?: string; sdpMLineIndex?: number }) => void
     }
   ) {
     this.#pc = new RTCPeerConnection({
@@ -236,6 +240,13 @@ export class VoiceRtc {
         this.events.connected(connected)
       }
     })
+    // Only the ones after a restart's answer: the offer already carries the rest.
+    this.#pc.onIceCandidate.subscribe((candidate) => {
+      if (candidate && this.#restarted && this.#pc.signalingState === 'stable' && !this.#closed) {
+        const { sdpMid, sdpMLineIndex } = candidate
+        this.events.candidate({ candidate: candidate.candidate, sdpMid, sdpMLineIndex })
+      }
+    })
   }
 
   get connected(): boolean {
@@ -263,8 +274,21 @@ export class VoiceRtc {
     return this.#pc.localDescription?.sdp ?? ''
   }
 
-  async answer(sdp: string): Promise<void> {
+  /** A new offer with fresh ICE credentials and candidates, for a page whose path dropped: the
+   *  tracks and data channels carry on once it answers. */
+  restartIce(): Promise<string> {
+    this.#restarted = true
+    this.#pc.restartIce()
+    return this.offer()
+  }
+
+  /** False for an answer no offer waits on: a restart's, its offer already answered. */
+  async answer(sdp: string): Promise<boolean> {
+    if (this.#pc.signalingState !== 'have-local-offer') {
+      return false
+    }
     await this.#pc.setRemoteDescription({ type: 'answer', sdp })
+    return true
   }
 
   /** The bot's PCM16 24 kHz voice. */
