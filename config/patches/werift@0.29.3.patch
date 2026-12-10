@@ -1,0 +1,59 @@
+diff --git a/lib/ice/src/candidateGatherer.js b/lib/ice/src/candidateGatherer.js
+index 6a258ab..0b0ffc2 100644
+--- a/lib/ice/src/candidateGatherer.js
++++ b/lib/ice/src/candidateGatherer.js
+@@ -665,7 +665,6 @@ class CandidateGatherer {
+             ...(server.urls ? { urls: [...server.urls] } : {}),
+         };
+         const protocol = await (0, protocol_2.createStunOverTurnClient)({ address, username, password }, {
+-            portRange: this.host.options().portRange,
+             interfaceAddresses: this.host.options().interfaceAddresses,
+             transport,
+             tlsOptions: this.host.options().turnTlsOptions,
+@@ -678,7 +677,6 @@ class CandidateGatherer {
+             // close() cancelled the allocation: no TCP fallback.
+             if (transport === "udp" && !this.host.closing().aborted) {
+                 return await (0, protocol_2.createStunOverTurnClient)({ address, username, password }, {
+-                    portRange: this.host.options().portRange,
+                     interfaceAddresses: this.host.options().interfaceAddresses,
+                     transport: "tcp",
+                     connectTimeoutMs: (this.host.options().turnConnectTimeout ?? 8) * 1000,
+diff --git a/lib/ice/src/turn/protocol.js b/lib/ice/src/turn/protocol.js
+index 97488e2..7239fea 100644
+--- a/lib/ice/src/turn/protocol.js
++++ b/lib/ice/src/turn/protocol.js
+@@ -53,6 +53,8 @@ const frame_1 = require("./frame");
+ const log = (0, common_1.debug)("werift-ice:packages/ice/src/turn/protocol.ts");
+ const DEFAULT_CHANNEL_REFRESH_TIME = 500;
+ const DEFAULT_ALLOCATION_LIFETIME = 600;
++// close() waits at most this long for the server to delete the allocation.
++const RELEASE_TIMEOUT_MS = 1000;
+ const UDP_TRANSPORT = 0x11000000;
+ /** 300 (Try Alternate) redirects followed for one Allocate before giving up. */
+ const DEFAULT_MAX_ALLOCATE_REDIRECTS = 3;
+@@ -1104,14 +1106,21 @@ class TurnProtocol {
+         await this.send(message.bytes, addr, { confirm: true });
+     }
+     /**
+-     * Release the client: its transactions, refresh timer and socket. Known
+-     * constraint (as in develop): the allocation is not deleted on the server
+-     * (no Refresh with lifetime 0), so the server keeps it until its lifetime
+-     * ends.
++     * Release the client: its transactions, refresh timer and socket. A live
++     * allocation is deleted first (Refresh with LIFETIME 0, RFC 8656 §7.2), so a
++     * new client from the same 5-tuple is not refused 437 until it expires.
+      */
+     async close() {
+         if (this.closed)
+             return;
++        if (this.allocated && !this.lostTransportError && !this.releasing) {
++            this.releasing = true;
++            this.refreshHandle?.resolve?.();
++            const release = new message_1.Message(const_1.methods.REFRESH, const_1.classes.REQUEST).setAttribute("LIFETIME", 0);
++            await this.requestWithRetry(release, this.server, AbortSignal.timeout(RELEASE_TIMEOUT_MS)).catch((error) => log("release error", error));
++            if (this.closed)
++                return;
++        }
+         this.closed = true;
+         // An allocation, refresh or ChannelBind still waiting settles now.
+         for (const transaction of Object.values(this.transactions)) {

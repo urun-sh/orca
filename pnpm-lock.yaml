@@ -201,6 +201,7 @@ patchedDependencies:
   sprintf-js@1.1.3: 05316a8b01f155fe19a1e0cb4042c81d43d798a76755c407684e1199a18b1e08
   ssh2@1.17.0: def1408158978a9387f38303972030c1962519b7ce563dbf4ca376deb3a308bf
   vitest@5.1.0: 957d1d635d13350266bce54094e8197e86da1931a62d0caf7d5339c72040d9d9
+  werift@0.29.3: 03d6af684e0fefae3cd7d96c03f492a2d027acd76b59610893239e2eab6990a9
   ws@8.22.0: 9393e04dd9a90b01eb7aa35fcd5b1431b5038ce999fbbd82651136193ba51f14
 
 importers:
@@ -290,7 +291,7 @@ importers:
         version: 1.0.3
       werift:
         specifier: 0.29.3
-        version: 0.29.3
+        version: 0.29.3(patch_hash=03d6af684e0fefae3cd7d96c03f492a2d027acd76b59610893239e2eab6990a9)
       ws:
         specifier: ^8.22.0
         version: 8.22.0(patch_hash=9393e04dd9a90b01eb7aa35fcd5b1431b5038ce999fbbd82651136193ba51f14)
@@ -15851,7 +15852,7 @@ snapshots:
       asn1js: 3.0.10
       tslib: 2.8.1
 
-  werift@0.29.3:
+  werift@0.29.3(patch_hash=03d6af684e0fefae3cd7d96c03f492a2d027acd76b59610893239e2eab6990a9):
     dependencies:
       buffer: 6.0.3
       mediabunny: 1.66.5
