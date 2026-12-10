@@ -1,19 +1,21 @@
 // A voice call's WebRTC leg: this host is the browser's one peer, and the only path the call's
 // media takes. The bot's voice goes out as Opus with in-band FEC, the avatar as H.264, the bot's
 // shared screen (when the page asks) as a second H.264 track on stream 'screen', captions on a
-// data channel; the caller's mic comes back as Opus and leaves as the bridge's PCM16 24 kHz, and on
-// screen legs the caller's control of the bot's screen (control and input frames) comes back on a
-// 'control' data channel. Signaling rides the call socket (no trickle: the offer waits for host and
-// TURN relay candidates).
+// data channel; the caller's mic comes back as Opus and leaves as the bridge's PCM16 24 kHz, the
+// caller's camera comes back as H.264 on a receive-only transceiver of its own (its mid rides the
+// offer frame), and on screen legs the caller's control of the bot's screen (control and input
+// frames) comes back on a 'control' data channel. Signaling rides the call socket (no trickle: the
+// offer waits for host and TURN relay candidates).
 import { readFile } from 'node:fs/promises'
 import OpusScript from 'opusscript'
 import {
   MediaStreamTrack,
   RTCPeerConnection,
   RTCRtpCodecParameters,
-  type RTCDataChannel
+  type RTCDataChannel,
+  type RTCRtpTransceiver
 } from 'werift'
-import { H264Packetizer, OpusFramer, PCM_RATE } from './voice-rtp'
+import { H264Depacketizer, H264Hold, H264Packetizer, OpusFramer, PCM_RATE } from './voice-rtp'
 
 const OPUS_BITRATE = 32_000
 // opus_defines.h: OPUS_SET_INBAND_FEC_REQUEST, OPUS_SET_PACKET_LOSS_PERC.
@@ -23,6 +25,14 @@ const OPUS_EXPECTED_LOSS_PERCENT = 10
 const PCM_FRAME_SAMPLES = PCM_RATE / 50
 // Captions queue behind nothing else on their channel; past this the browser is not reading.
 const CAPTIONS_BUFFER_MAX = 256 * 1024
+// While the camera has no keyframe to start from, the sender is asked for one at most this often.
+const CAMERA_KEYFRAME_ASK_MS = 1_000
+// The avatar runs at 24 fps: a frame this late is a stall, held by repeating the last picture at
+// about half its rate (the browser counts a freeze from about 150 ms past the usual interval), for
+// at most VIDEO_HOLD_MAX_MS (past that the avatar is off, and the picture may stop).
+const VIDEO_HOLD_AFTER_MS = 100
+const VIDEO_HOLD_EVERY_MS = 80
+const VIDEO_HOLD_MAX_MS = 3_000
 
 const CODECS = {
   audio: [
@@ -125,8 +135,12 @@ export class VoiceRtc {
   readonly #decoder = new OpusScript(PCM_RATE, 1, OpusScript.Application.VOIP, { wasm: false })
   readonly #framer: OpusFramer
   readonly #packetizer = new H264Packetizer()
+  readonly #hold = new H264Hold()
+  #videoAt = 0
+  #holdTimer: NodeJS.Timeout | undefined
   // The bot's shared screen: its own stream, so the browser never holds it back to the avatar's voice.
   readonly #screen: { track: MediaStreamTrack; packetizer: H264Packetizer } | null
+  readonly #camera: RTCRtpTransceiver
   #connected = false
   #closed = false
 
@@ -142,6 +156,8 @@ export class VoiceRtc {
       /** A text frame the caller sent on the 'control' channel: taking the bot's shared screen and
        *  driving it (screen legs only). */
       control: (text: string) => void
+      /** One Annex-B H.264 access unit of the caller's camera, the first a keyframe. */
+      camera: (accessUnit: Buffer) => void
     }
   ) {
     this.#pc = new RTCPeerConnection({
@@ -177,6 +193,27 @@ export class VoiceRtc {
         }
       })
     }
+    this.#camera = this.#pc.addTransceiver('video', { direction: 'recvonly' })
+    this.#camera.onTrack.subscribe((track) => {
+      const depacketizer = new H264Depacketizer()
+      let askedAt = 0
+      track.onReceiveRtp.subscribe((rtp) => {
+        if (this.#closed) {
+          return
+        }
+        const accessUnit = depacketizer.push(rtp)
+        if (accessUnit) {
+          this.events.camera(accessUnit)
+        } else if (
+          depacketizer.needKeyframe &&
+          track.ssrc !== undefined &&
+          Date.now() - askedAt > CAMERA_KEYFRAME_ASK_MS
+        ) {
+          askedAt = Date.now()
+          void this.#camera.receiver.sendRtcpPLI(track.ssrc).catch(() => {})
+        }
+      })
+    })
     this.#pc.onTrack.subscribe((track) => {
       if (track.kind !== 'audio') {
         return
@@ -203,6 +240,11 @@ export class VoiceRtc {
 
   get connected(): boolean {
     return this.#connected
+  }
+
+  /** The camera transceiver's mid, once the offer is made: the page sends its camera there. */
+  get cameraMid(): string | null {
+    return this.#camera.mid
   }
 
   /** The offer, once every host and relay candidate is in it. */
@@ -234,6 +276,27 @@ export class VoiceRtc {
 
   /** One Annex-B H.264 access unit of the avatar. */
   sendVideo(accessUnit: Buffer): void {
+    this.#writeVideo(this.#hold.pass(accessUnit))
+    this.#videoAt = Date.now()
+    clearTimeout(this.#holdTimer)
+    this.#holdTimer = setTimeout(() => this.#holdVideo(), VIDEO_HOLD_AFTER_MS)
+  }
+
+  /** While the avatar's source stalls (LTX between clips, a retransmission upstream), its last
+   *  picture goes on repeating, so the browser plays a steady stream instead of freezing. */
+  #holdVideo(): void {
+    if (this.#closed || Date.now() - this.#videoAt > VIDEO_HOLD_MAX_MS) {
+      return
+    }
+    const frame = this.#hold.frame()
+    if (!frame) {
+      return
+    }
+    this.#writeVideo(frame)
+    this.#holdTimer = setTimeout(() => this.#holdVideo(), VIDEO_HOLD_EVERY_MS)
+  }
+
+  #writeVideo(accessUnit: Buffer): void {
     for (const packet of this.#packetizer.push(accessUnit)) {
       this.#video.writeRtp(packet)
     }
@@ -267,6 +330,7 @@ export class VoiceRtc {
     }
     this.#closed = true
     this.#connected = false
+    clearTimeout(this.#holdTimer)
     void this.#pc.close().catch(() => {})
     this.#encoder.delete()
     this.#decoder.delete()

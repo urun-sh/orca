@@ -1,9 +1,11 @@
 // How a live call's media crosses this host: only over the browser's WebRTC leg. The bot's voice,
-// captions, avatar video and shared screen go out on the leg, and the caller's mic and screen
-// control (control and input frames) come back from it; the call socket carries signaling, the
-// bot's control frames, and captions the data channel cannot take. Bot frames are tagged binary
-// after it acks {type:'media',video:'h264'}: 0 PCM, 1 an avatar access unit, 2 a shared-screen
-// access unit.
+// captions, avatar video and shared screen go out on the leg, and the caller's mic, camera and
+// screen control (control and input frames) come back from it; the call socket carries signaling,
+// the bot's control frames, and captions the data channel cannot take, never media. This host asks
+// the bot {type:'media',video:'h264',camera:'h264'}, and the bot acks what it takes. After any ack
+// its binary frames carry a tag byte: 0 PCM, 1 an avatar access unit, 2 a shared-screen access
+// unit. With camera, this host sends {type:'media-tags'} and from then on tags its own binary
+// frames: 0 the mic's PCM, 4 a camera access unit.
 import { setTimeout as delay } from 'node:timers/promises'
 import type { RawData, WebSocket } from 'ws'
 import { parseBridgeFrame } from './voice-call-liveness'
@@ -12,6 +14,9 @@ import type { VoiceRtc } from './voice-rtc'
 const BRIDGE_TAG_PCM = 0
 const BRIDGE_TAG_H264 = 1
 const BRIDGE_TAG_SCREEN = 2
+const BRIDGE_TAG_CAMERA = 4
+const TAG_PCM = Buffer.of(BRIDGE_TAG_PCM)
+const TAG_CAMERA = Buffer.of(BRIDGE_TAG_CAMERA)
 // Signaling and caption frames are small; anything bigger (a video frame) is neither.
 const SMALL_FRAME_BYTES = 16 * 1024
 // Host candidates and the TURN allocation settle in well under a second; the call must not wait on
@@ -21,21 +26,31 @@ const OFFER_TIMEOUT_MS = 5_000
 export class VoiceRtcLeg {
   #bridge: WebSocket | null = null
   #tagged = false
+  // The bot takes the camera, so this host's binary frames to it are tagged too.
+  #tagsOut = false
 
   constructor(readonly rtc: VoiceRtc) {}
 
-  /** The bot's leg is live: the mic can reach it, and it sends its video as H.264. */
+  /** The bot's leg is live: the mic and camera can reach it, and it sends its video as H.264. */
   attach(bridge: WebSocket): void {
     this.#bridge = bridge
     if (bridge.readyState === bridge.OPEN) {
-      bridge.send(JSON.stringify({ type: 'media', video: 'h264' }))
+      bridge.send(JSON.stringify({ type: 'media', video: 'h264', camera: 'h264' }))
     }
   }
 
   mic(pcm: Buffer): void {
     const bridge = this.#bridge
     if (bridge && bridge.readyState === bridge.OPEN) {
-      bridge.send(pcm)
+      bridge.send(this.#tagsOut ? Buffer.concat([TAG_PCM, pcm]) : pcm)
+    }
+  }
+
+  /** One access unit of the caller's camera; dropped for a bot that does not take it. */
+  camera(accessUnit: Buffer): void {
+    const bridge = this.#bridge
+    if (this.#tagsOut && bridge && bridge.readyState === bridge.OPEN) {
+      bridge.send(Buffer.concat([TAG_CAMERA, accessUnit]))
     }
   }
 
@@ -57,6 +72,16 @@ export class VoiceRtcLeg {
       const frame = smallFrame(data, isBinary)
       if (frame?.type === 'media') {
         this.#tagged = frame.video === 'h264'
+        const bridge = this.#bridge
+        if (
+          frame.camera === 'h264' &&
+          !this.#tagsOut &&
+          bridge &&
+          bridge.readyState === bridge.OPEN
+        ) {
+          bridge.send(JSON.stringify({ type: 'media-tags' }))
+          this.#tagsOut = true
+        }
         return null
       }
       return frame?.type === 'transcript' && this.rtc.sendCaption(String(data)) ? null : data
@@ -78,9 +103,9 @@ export class VoiceRtcLeg {
   }
 }
 
-/** The call's WebRTC leg, its offer and ICE servers already on the call socket as
- *  {type:'rtc.offer',sdp,iceServers}; the browser answers with {type:'rtc.answer',sdp}. Rejects when
- *  this host cannot open one: the call then has no media. */
+/** The call's WebRTC leg, its offer, ICE servers and camera transceiver's mid already on the call
+ *  socket as {type:'rtc.offer',sdp,iceServers,camera}; the browser answers with
+ *  {type:'rtc.answer',sdp}. Rejects when this host cannot open one: the call then has no media. */
 export async function openVoiceRtcLeg(
   browser: WebSocket,
   label: string,
@@ -96,7 +121,8 @@ export async function openVoiceRtcLeg(
     connected: (connected) => {
       console.warn(`[voice] ${label}: WebRTC ${connected ? 'connected' : 'lost'}`)
     },
-    control: (text) => leg?.control(text)
+    control: (text) => leg?.control(text),
+    camera: (accessUnit) => leg?.camera(accessUnit)
   })
   leg = new VoiceRtcLeg(rtc)
   browser.once('close', () => rtc.close())
@@ -117,7 +143,7 @@ export async function openVoiceRtcLeg(
       })
     ])
     if (browser.readyState === browser.OPEN) {
-      browser.send(JSON.stringify({ type: 'rtc.offer', sdp, iceServers }))
+      browser.send(JSON.stringify({ type: 'rtc.offer', sdp, iceServers, camera: rtc.cameraMid }))
     }
     return leg
   } catch (error) {
@@ -135,13 +161,15 @@ function smallFrame(data: RawData, isBinary: boolean): Record<string, unknown> |
 export function pipeCall(browser: WebSocket, bridge: WebSocket, leg: VoiceRtcLeg): void {
   browser.on('message', (data, isBinary) => {
     const type = smallFrame(data, isBinary)?.type
-    // Media and screen control come only over the leg, and the leg's own signaling stays here.
+    // Only small control frames pass: media (a camera still from an older page included) and screen
+    // control come only over the leg, and the leg's own signaling stays here.
     if (
-      !isBinary &&
+      typeof type === 'string' &&
       bridge.readyState === bridge.OPEN &&
+      type !== 'video' &&
       type !== 'control' &&
       type !== 'input' &&
-      !(typeof type === 'string' && type.startsWith('rtc.'))
+      !type.startsWith('rtc.')
     ) {
       bridge.send(data, { binary: false })
     }
