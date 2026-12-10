@@ -57,8 +57,9 @@ export type VoicePrewarmAnswer =
   | { status: 401 | 404 | 409 | 503; body: { error: string } }
 
 export type VoiceRoutes = WebSocketTransportRoutes & {
-  /** POST /voice/prewarm's work, also run in-process for a bot's own call link. */
-  prewarm: (grant: string, botId: string) => Promise<VoicePrewarmAnswer>
+  /** POST /voice/prewarm's work, also run in-process for a bot's own call link, which may name a
+   *  page (`open`) the bot's call browser shows from the start. */
+  prewarm: (grant: string, botId: string, open?: string) => Promise<VoicePrewarmAnswer>
   /** Where the call a link's grant picks up posts its words: the thread the link was asked from. */
   transcriptTo: (grant: string, thread: VoiceTranscriptThread) => void
 }
@@ -176,7 +177,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     json(response, 200, { bots: deps.admin.bots() }, cors)
   }
 
-  const prewarm = async (grant: string, botId: string): Promise<VoicePrewarmAnswer> => {
+  const prewarm = async (grant: string, botId: string, open?: string): Promise<VoicePrewarmAnswer> => {
     const verified = await deps.admin.verify(grant, botId)
     if (!verified) {
       return { status: 401, body: { error: 'unauthorized' } }
@@ -189,14 +190,14 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     if (port === null) {
       return { status: 503, body: { error: 'this Orca does not know its listener port' } }
     }
-    const warm = warms.open(bot.id, grant, verified.kind === 'call')
+    const warm = warms.open(bot.id, grant, verified.kind === 'call', open)
     if (typeof warm === 'string') {
       return { status: 409, body: { error: warm } }
     }
     if (!warm.dialing) {
       const label = `warm call to ${bot.name} by ${verified.by}`
       console.warn(`[voice] ${label}: dialing`)
-      warm.hold(dialBot(deps, { bot, by: verified.by, port, label }, warm.dialer))
+      warm.hold(dialBot(deps, { bot, by: verified.by, port, label, open: warm.open }, warm.dialer))
     }
     return {
       status: 202,
@@ -251,6 +252,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     }
     const dialer = socketDialer(ws)
     let joined: VoiceDialResult | null = null
+    let open: string | undefined
     if (start.warmId) {
       const claim = warms.claim(start.warmId, bot.id, start.grant)
       if ('refused' in claim && (verified.kind === 'call' || claim.refused.includes('used'))) {
@@ -258,6 +260,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
         return
       }
       if ('warm' in claim) {
+        open = claim.warm.open
         joined = await claim.warm.attach(dialer)
         // A warm that died before pickup still proves the link: dial the bot cold.
         if ('failed' in joined) {
@@ -271,7 +274,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     }
     if (!joined) {
       warms.dropBot(bot.id)
-      joined = await dialBot(deps, { bot, by: verified.by, port, label }, dialer)
+      joined = await dialBot(deps, { bot, by: verified.by, port, label, open }, dialer)
     }
     if ('failed' in joined) {
       end(joined.failed)

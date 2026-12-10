@@ -121,11 +121,12 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
   {
     path: ['bot', 'voice-link'],
     summary: 'Print a call link where someone talks to you by voice',
-    usage: 'orca bot voice-link --user <email-or-slack-name> [--json]',
-    allowedFlags: [...GLOBAL_FLAGS, 'user'],
+    usage: 'orca bot voice-link --user <email-or-slack-name> [--open <url>] [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'user', 'open'],
     notes: [
       'Run it from a Slack thread when someone asks to talk (for example "let\'s talk"), and post the link in the thread.',
       '--user names who the link is for: their email when you have it, else their Slack display name or user id as given.',
+      '--open <url> (http or https) opens that page in your call browser before they join: the call starts with your browser share on, showing it.',
       'Your call starts dialing at once, so the link answers fast. It works once, for 10 minutes, for whoever opens it.',
       'The call runs in your own chat through urun-live; keep your answers short and speakable.'
     ]
