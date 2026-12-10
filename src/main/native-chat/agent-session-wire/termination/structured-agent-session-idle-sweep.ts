@@ -52,6 +52,8 @@ export type StructuredAgentSessionIdleSweepDeps = {
   idleMs?: () => number | null
   /** A client is subscribed to the chat; an early release leaves it to the window. */
   viewed?: (sessionId: string) => boolean
+  /** Work the agent runs outside any turn (a bot's live call): kept like owed work, never evicted. */
+  keepsAgent?: (sessionId: string) => boolean
 }
 
 export type StructuredAgentSessionChildWorkReads = {
@@ -274,6 +276,7 @@ export class StructuredAgentSessionIdleSweep {
     session: StructuredAgentSessionHostSession
   ): Promise<boolean> {
     return (
+      this.deps.keepsAgent?.(sessionId) === true ||
       (await this.queuedOrDelivering(sessionId, session)) ||
       structuredAgentSessionChildHasOpenWork(
         {

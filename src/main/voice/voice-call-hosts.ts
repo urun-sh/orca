@@ -1,6 +1,6 @@
 // The chats whose agent runs a live call's bridge (urun-live in that agent's process): stopping the
-// agent hangs up the call, so Orca keeps it, even with tools changed since it launched, until the
-// bridge closes.
+// agent hangs up the call, so Orca keeps it, even with tools changed since it launched and through
+// idle sweeps and admission evictions, until the bridge closes.
 
 /** Bridges open per chat session. */
 const bridges = new Map<string, number>()

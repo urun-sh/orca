@@ -16,9 +16,13 @@ let rig: QueuedMessageTestRig | undefined
 afterEach(async () => rig?.dispose())
 
 /** A chat whose one turn finished: its agent is still resident, as a done chat's ACP is. */
-async function doneChat() {
+async function doneChat(idleSweep?: { keepsAgent: (sessionId: string) => boolean }) {
   let clock = NOW
-  const current = await createQueuedMessageTestRig({ restartable: true, now: () => clock })
+  const current = await createQueuedMessageTestRig({
+    restartable: true,
+    now: () => clock,
+    ...(idleSweep ? { idleSweep } : {})
+  })
   rig = current
   await current.settleAccepted(await current.workingSend(), 'one')
   await eventually(() =>
@@ -89,4 +93,18 @@ it('keeps a done chat whose agent still runs a process, and says why', async () 
     reason: 'all 1 started resident agents hold a turn, owed work or a running process'
   })
   expect(chat.child()).toBe(resident)
+})
+
+it('keeps a done chat whose agent runs a live call until the call ends', async () => {
+  const calls = new Set([SESSION])
+  const chat = await doneChat({ keepsAgent: (sessionId) => calls.has(sessionId) })
+  const resident = chat.child()
+  chat.later(60_000)
+
+  expect((await chat.rig.host.evictForAdmission(0)).sessionId).toBeNull()
+  expect(chat.child()).toBe(resident)
+
+  calls.delete(SESSION)
+  expect((await chat.rig.host.evictForAdmission(0)).sessionId).toBe(SESSION)
+  expect(chat.child()).toBeUndefined()
 })
