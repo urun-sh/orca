@@ -73,7 +73,8 @@ export function postCallTranscript(
   const rendered = (lines: Line[]): string[] =>
     lines
       .map((line) => ({ ...line, text: line.text.trim() }))
-      .filter((line) => line.text)
+      // A spoken turn with no words (GPT-Live's "." while a request is open) was never heard.
+      .filter((line) => (line.chat ? line.text : /[\p{L}\p{N}]/u.test(line.text)))
       .map(
         (line) =>
           `${line.who === 'you' ? call.caller : call.botName}${line.chat ? ' (chat)' : ''}: ${line.text}`
