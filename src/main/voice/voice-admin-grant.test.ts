@@ -41,6 +41,28 @@ describe('verifyVoiceAdminGrant', () => {
     expect(refused.calls.length).toBe(1)
   })
 
+  it('asks once more after a timeout or a 5xx, and no more than that', async () => {
+    const answers = [
+      () => Promise.reject(new DOMException('timed out', 'TimeoutError')),
+      async () => Response.json({ by: 'ana@urun.sh' }),
+      async () => new Response('', { status: 503 }),
+      async () => Response.json({ by: 'ben@urun.sh' }),
+      async () => new Response('', { status: 502 }),
+      async () => new Response('', { status: 504 })
+    ]
+    const flaky = panel(() => answers[flaky.calls.length - 1]())
+    expect(await verifyVoiceAdminGrant(flaky.panel, 'g')).toEqual({
+      by: 'ana@urun.sh',
+      kind: 'admin'
+    })
+    expect(await verifyVoiceAdminGrant(flaky.panel, 'g')).toEqual({
+      by: 'ben@urun.sh',
+      kind: 'admin'
+    })
+    expect(await verifyVoiceAdminGrant(flaky.panel, 'g')).toBeNull()
+    expect(flaky.calls.length).toBe(6)
+  })
+
   it("admits a call link's grant only for the bot it names, and sends that bot along", async () => {
     const call = panel(async () =>
       Response.json({ by: 'ana@urun.sh', kind: 'call', botId: 'bot-1' })

@@ -231,7 +231,12 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     }
     // The page answers the bot's ready at once (a click 0.4 s in), maybe before the call is piped.
     const earlyBrowser = new EarlyFrames(ws)
-    const verified = await deps.admin.verify(start.grant, start.botId)
+    const verifying = deps.admin.verify(start.grant, start.botId)
+    // ICE and DTLS settle while the grant is checked and the bot dials; the offer waits for the check.
+    const rtcLeg = start.rtc
+      ? openVoiceRtcLeg(ws, () => label, { screen: start.screen === true }, verifying)
+      : Promise.resolve(null)
+    const verified = await verifying
     if (!verified) {
       end('the admin panel did not accept this grant')
       return
@@ -242,10 +247,6 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
       return
     }
     label = `call to ${bot.name} by ${verified.by}`
-    // ICE and DTLS settle while the bot dials.
-    const rtcLeg = start.rtc
-      ? openVoiceRtcLeg(ws, label, { screen: start.screen === true })
-      : Promise.resolve(null)
     const port = deps.listenerPort()
     if (port === null) {
       end('this Orca does not know its listener port')

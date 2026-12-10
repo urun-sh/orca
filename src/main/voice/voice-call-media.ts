@@ -102,13 +102,30 @@ export class VoiceRtcLeg {
 }
 
 /** The call's WebRTC leg, its offer already on the call socket; null when this host cannot open
- *  one, so the call stays on the socket. The browser answers with {type:'rtc.answer',sdp} and gives
- *  up with {type:'rtc.close'}. */
+ *  one, or the caller's grant (`verifying`, null when refused) is not accepted, so the call stays
+ *  on the socket. The leg gathers while the grant is checked; the offer waits for it. The browser
+ *  answers with {type:'rtc.answer',sdp} and gives up with {type:'rtc.close'}. One log line says
+ *  how long each step took. */
 export async function openVoiceRtcLeg(
   browser: WebSocket,
-  label: string,
-  options: { screen: boolean }
+  label: () => string,
+  options: { screen: boolean },
+  verifying: Promise<unknown>
 ): Promise<VoiceRtcLeg | null> {
+  const startedAt = Date.now()
+  const times: { verified?: number; built?: number; host?: number; gathered?: number } = {}
+  const admitted = verifying.then(
+    (grant) => {
+      times.verified = Date.now()
+      return grant !== null
+    },
+    () => false
+  )
+  const steps = (): string => {
+    const since = (stamp?: number, from?: number): string =>
+      stamp === undefined || from === undefined ? 'none' : `${stamp - from} ms`
+    return `verify ${since(times.verified, startedAt)}, peer ${since(times.built, startedAt)}, gather ${since(times.gathered, times.built)} (host ${since(times.host, times.built)})`
+  }
   let leg: VoiceRtcLeg | null = null
   try {
     // Loaded on the first WebRTC call: the runtime listener starts without it.
@@ -117,19 +134,23 @@ export async function openVoiceRtcLeg(
       mic: (pcm) => leg?.mic(pcm),
       connected: (connected) => {
         console.warn(
-          `[voice] ${label}: WebRTC ${connected ? 'connected' : 'lost; on the call socket'}`
+          `[voice] ${label()}: WebRTC ${connected ? 'connected' : 'lost; on the call socket'}`
         )
         leg?.syncVideo()
       },
       control: (text) => leg?.control(text)
     })
+    times.built = Date.now()
     leg = new VoiceRtcLeg(rtc)
+    if (browser.readyState !== browser.OPEN) {
+      throw new Error('the caller left while the leg opened')
+    }
     browser.once('close', () => rtc.close())
     browser.on('message', (data, isBinary) => {
       const frame = smallFrame(data, isBinary)
       if (frame?.type === 'rtc.answer' && typeof frame.sdp === 'string') {
         rtc.answer(frame.sdp).catch((error: unknown) => {
-          console.warn(`[voice] ${label}: WebRTC answer refused: ${String(error)}`)
+          console.warn(`[voice] ${label()}: WebRTC answer refused: ${String(error)}`)
           rtc.close()
         })
       } else if (frame?.type === 'rtc.close') {
@@ -143,12 +164,22 @@ export async function openVoiceRtcLeg(
         throw new Error(`no ICE candidates within ${OFFER_TIMEOUT_MS} ms`)
       })
     ])
+    times.gathered = Date.now()
+    times.host = rtc.firstCandidateAt.get('host')
+    if (!(await admitted)) {
+      throw new Error('the caller was not admitted')
+    }
     if (browser.readyState === browser.OPEN) {
       browser.send(JSON.stringify({ type: 'rtc.offer', sdp }))
     }
+    console.warn(
+      `[voice] ${label()}: offer ${Date.now() - startedAt} ms after the start frame; ${steps()}`
+    )
     return leg
   } catch (error) {
-    console.warn(`[voice] ${label}: no WebRTC leg, staying on the call socket: ${String(error)}`)
+    console.warn(
+      `[voice] ${label()}: no WebRTC leg, staying on the call socket: ${String(error)}; ${steps()}`
+    )
     leg?.rtc.close()
     return null
   }
