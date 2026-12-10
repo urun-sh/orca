@@ -316,7 +316,7 @@ export async function startBotSession(
       })
     : exempt
       ? createStructuredAgentSessionForWorktree(createArgs)
-      : withNewChatAdmission({ sessionId, signals: [] }, () =>
+      : withNewChatAdmission({ sessionId, signals: [], agent: bot.agent }, () =>
           createStructuredAgentSessionForWorktree(createArgs)
         ))
   // An at-rest chat whose tab was unconfirmed still exists, and showing it publishes the tab again;

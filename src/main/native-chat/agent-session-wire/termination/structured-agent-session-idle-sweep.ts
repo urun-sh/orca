@@ -9,6 +9,7 @@ import type { StructuredAgentSessionLogger } from '../host/structured-agent-sess
 import type { StructuredAgentSessionCurrentWorkHost } from '../observations/structured-agent-session-host-current-work'
 import { readHostStructuredAgentSessionWork } from '../observations/structured-agent-session-read-work'
 import type { JournalWorkAnswer } from '../../agent-session-journal/journal-work-read'
+import { isAcpOverflowSession } from '../../../runtime/rpc/methods/structured-sessions/creation/acp-overflow-sessions'
 
 type RunningChild = NonNullable<StructuredAgentSessionHostSession['child']>
 
@@ -142,7 +143,11 @@ export class StructuredAgentSessionIdleSweep {
     const idle = [...this.deps.sessions]
       .flatMap(([id, session]) =>
         // Delivering means a turn is live; skipping it here spares a wait on its lane.
-        session.child && session.child.phase !== 'starting' && !this.deps.deliveryActive(id)
+        // An overflow chat holds no slot, so stopping it frees nothing for the waiter.
+        session.child &&
+        session.child.phase !== 'starting' &&
+        !this.deps.deliveryActive(id) &&
+        !isAcpOverflowSession(id)
           ? [{ id, idleMs: now - (this.deps.sessions.lastActivityAt(id) ?? now) }]
           : []
       )

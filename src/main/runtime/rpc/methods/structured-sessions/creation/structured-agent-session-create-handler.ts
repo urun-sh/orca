@@ -86,7 +86,10 @@ export async function handleStructuredAgentSessionCreate(
   }
   // Attach-shaped creates continue an existing location; only an intent create starts a new chat.
   return 'worktree' in params
-    ? withNewChatAdmission({ sessionId: params.envelope.sessionId, signals: [ctx.signal] }, create)
+    ? withNewChatAdmission(
+        { sessionId: params.envelope.sessionId, signals: [ctx.signal], agent: params.agent },
+        create
+      )
     : create()
 }
 
