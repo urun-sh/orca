@@ -30,6 +30,7 @@ describe('warm calls', () => {
             extension.close(1000)
           }
         })
+        return 'chat-1'
       },
       setComputer: async () => {},
       restartAgent: async () => true,
