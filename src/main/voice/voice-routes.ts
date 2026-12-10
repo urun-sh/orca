@@ -177,11 +177,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     json(response, 200, { bots: deps.admin.bots() }, cors)
   }
 
-  const prewarm = async (
-    grant: string,
-    botId: string,
-    open?: string
-  ): Promise<VoicePrewarmAnswer> => {
+  const prewarm: VoiceRoutes['prewarm'] = async (grant, botId, open) => {
     const verified = await deps.admin.verify(grant, botId)
     if (!verified) {
       return { status: 401, body: { error: 'unauthorized' } }
