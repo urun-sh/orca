@@ -1,7 +1,8 @@
 // A voice call's WebRTC leg: this host is the browser's one peer. The bot's voice goes out as Opus
 // with in-band FEC, the avatar as H.264, the bot's shared screen (when the page asks) as a second
 // H.264 track on stream 'screen', captions on a data channel; the caller's mic comes back as
-// Opus and leaves as the bridge's PCM16 24 kHz. Signaling rides the call socket (no trickle: the offer
+// Opus and leaves as the bridge's PCM16 24 kHz, and on screen legs the caller's control of the bot's
+// screen (control and input frames) comes back on a 'control' data channel. Signaling rides the call socket (no trickle: the offer
 // waits for host candidates, all a tailnet needs).
 import OpusScript from 'opusscript'
 import {
@@ -82,6 +83,9 @@ export class VoiceRtc {
       mic: (pcm: Buffer) => void
       /** Media flows (true) or stopped flowing (false); the call socket carries it meanwhile. */
       connected: (connected: boolean) => void
+      /** A text frame the caller sent on the 'control' channel: taking the bot's shared screen and
+       *  driving it (screen legs only). */
+      control: (text: string) => void
     }
   ) {
     this.#pc = new RTCPeerConnection({
@@ -110,6 +114,13 @@ export class VoiceRtc {
         'screen'
     }
     this.#captions = this.#pc.createDataChannel('captions', { ordered: true })
+    if (options.screen) {
+      this.#pc.createDataChannel('control', { ordered: true }).onMessage.subscribe((data) => {
+        if (!this.#closed && typeof data === 'string') {
+          this.events.control(data)
+        }
+      })
+    }
     this.#pc.onTrack.subscribe((track) => {
       if (track.kind !== 'audio') {
         return
