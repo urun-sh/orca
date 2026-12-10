@@ -1,9 +1,11 @@
-// A voice call's WebRTC leg: this host is the browser's one peer. The bot's voice goes out as Opus
-// with in-band FEC, the avatar as H.264, the bot's shared screen (when the page asks) as a second
-// H.264 track on stream 'screen', captions on a data channel; the caller's mic comes back as
-// Opus and leaves as the bridge's PCM16 24 kHz, and on screen legs the caller's control of the bot's
-// screen (control and input frames) comes back on a 'control' data channel. Signaling rides the call socket (no trickle: the offer
-// waits for host candidates, all a tailnet needs).
+// A voice call's WebRTC leg: this host is the browser's one peer, and the only path the call's
+// media takes. The bot's voice goes out as Opus with in-band FEC, the avatar as H.264, the bot's
+// shared screen (when the page asks) as a second H.264 track on stream 'screen', captions on a
+// data channel; the caller's mic comes back as Opus and leaves as the bridge's PCM16 24 kHz, and on
+// screen legs the caller's control of the bot's screen (control and input frames) comes back on a
+// 'control' data channel. Signaling rides the call socket (no trickle: the offer waits for host and
+// TURN relay candidates).
+import { readFile } from 'node:fs/promises'
 import OpusScript from 'opusscript'
 import {
   MediaStreamTrack,
@@ -48,16 +50,70 @@ export type VoiceRtcConfig = {
   iceHosts: string[]
   /** UDP ports to listen on, for a host whose ingress opens only a range. */
   udpPorts?: [number, number]
+  /** A Cloudflare Realtime TURN key's directory (files key_id, api_token); unset for direct only. */
+  turnDir?: string
 }
 
-/** ORCA_VOICE_ICE_HOSTS=100.64.0.1,… and ORCA_VOICE_UDP_PORTS=40000-40099. */
+/** One RTCIceServer as the browser takes it. */
+export type VoiceIceServer = { urls: string[]; username?: string; credential?: string }
+
+const TURN_API = 'https://rtc.live.cloudflare.com/v1/turn/keys'
+// Outlives any call; a credential only admits new allocations until it expires.
+const TURN_TTL_S = 24 * 60 * 60
+const TURN_MINT_TIMEOUT_MS = 3_000
+
+/** ORCA_VOICE_ICE_HOSTS=100.64.0.1,…, ORCA_VOICE_UDP_PORTS=40000-40099, ORCA_VOICE_TURN_DIR=/etc/orca/turn. */
 export function voiceRtcConfigFromEnv(env: NodeJS.ProcessEnv = process.env): VoiceRtcConfig {
   const iceHosts = (env.ORCA_VOICE_ICE_HOSTS ?? '')
     .split(',')
     .map((host) => host.trim())
     .filter(Boolean)
   const range = /^(\d+)-(\d+)$/.exec(env.ORCA_VOICE_UDP_PORTS ?? '')
-  return range ? { iceHosts, udpPorts: [Number(range[1]), Number(range[2])] } : { iceHosts }
+  return {
+    iceHosts,
+    ...(range ? { udpPorts: [Number(range[1]), Number(range[2])] as [number, number] } : {}),
+    ...(env.ORCA_VOICE_TURN_DIR ? { turnDir: env.ORCA_VOICE_TURN_DIR } : {})
+  }
+}
+
+/** A call's own short-lived TURN credentials, minted from the key in `turnDir` (read per call, so a
+ *  rotated key needs no restart); none without a key. */
+export async function mintVoiceIceServers(config: VoiceRtcConfig): Promise<VoiceIceServer[]> {
+  if (!config.turnDir) {
+    return []
+  }
+  const [keyId, apiToken] = await Promise.all(
+    ['key_id', 'api_token'].map(async (name) =>
+      (await readFile(`${config.turnDir}/${name}`, 'utf8')).trim()
+    )
+  )
+  const response = await fetch(`${TURN_API}/${keyId}/credentials/generate-ice-servers`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ ttl: TURN_TTL_S }),
+    signal: AbortSignal.timeout(TURN_MINT_TIMEOUT_MS)
+  })
+  if (!response.ok) {
+    throw new Error(`TURN credentials refused: HTTP ${response.status}`)
+  }
+  const { iceServers } = (await response.json()) as { iceServers?: VoiceIceServer[] }
+  if (!iceServers?.some((server) => server.urls.some((url) => url.startsWith('turn')))) {
+    throw new Error('TURN credentials came back without a TURN server')
+  }
+  return iceServers
+}
+
+/** werift takes one TURN server, as `turn:host:port` over UDP: this host's egress carries UDP. */
+function weriftTurn(
+  iceServers: VoiceIceServer[]
+): { urls: string; username?: string; credential?: string }[] {
+  for (const server of iceServers) {
+    const url = server.urls.find((candidate) => /^turn:[^?]+\?transport=udp$/.test(candidate))
+    if (url) {
+      return [{ urls: url.split('?')[0], username: server.username, credential: server.credential }]
+    }
+  }
+  return []
 }
 
 export class VoiceRtc {
@@ -72,16 +128,16 @@ export class VoiceRtc {
   // The bot's shared screen: its own stream, so the browser never holds it back to the avatar's voice.
   readonly #screen: { track: MediaStreamTrack; packetizer: H264Packetizer } | null
   #connected = false
-  #takesVideo = false
   #closed = false
 
   constructor(
     config: VoiceRtcConfig,
+    iceServers: VoiceIceServer[],
     options: { screen: boolean },
     private readonly events: {
       /** The caller's mic, decoded. */
       mic: (pcm: Buffer) => void
-      /** Media flows (true) or stopped flowing (false); the call socket carries it meanwhile. */
+      /** Media flows (true) or stopped flowing (false). */
       connected: (connected: boolean) => void
       /** A text frame the caller sent on the 'control' channel: taking the bot's shared screen and
        *  driving it (screen legs only). */
@@ -91,8 +147,8 @@ export class VoiceRtc {
     this.#pc = new RTCPeerConnection({
       codecs: CODECS,
       iceUseIpv6: false,
-      // Host candidates only: the browser reaches this host directly (tailnet or LAN), never through NAT.
-      iceServers: [],
+      // Host candidates for a browser that reaches this host directly, a TURN relay for any other.
+      iceServers: weriftTurn(iceServers),
       iceUseDefaultStunServer: false,
       // One transport, so a call takes one UDP port per host address.
       bundlePolicy: 'max-bundle',
@@ -149,13 +205,7 @@ export class VoiceRtc {
     return this.#connected
   }
 
-  /** The answer kept every video (avatar and screen): a browser without H.264 rejects them and
-   *  gets JPEG on the socket. */
-  get takesVideo(): boolean {
-    return this.#takesVideo
-  }
-
-  /** The offer, once every host candidate is in it. */
+  /** The offer, once every host and relay candidate is in it. */
   async offer(): Promise<string> {
     await this.#pc.setLocalDescription(await this.#pc.createOffer())
     if (this.#pc.iceGatheringState !== 'complete') {
@@ -173,10 +223,6 @@ export class VoiceRtc {
 
   async answer(sdp: string): Promise<void> {
     await this.#pc.setRemoteDescription({ type: 'answer', sdp })
-    const videos = sdp.split(/^(?=m=)/m).filter((section) => section.startsWith('m=video'))
-    this.#takesVideo =
-      videos.length > 0 &&
-      videos.every((video) => !video.startsWith('m=video 0 ') && !/^a=inactive/m.test(video))
   }
 
   /** The bot's PCM16 24 kHz voice. */
