@@ -194,7 +194,7 @@ export type StructuredAgentSessionHostDeps = {
   /** Execution-host path for a new floating session. */
   resolveWorkspacePath?: (workspaceId: string) => Promise<string>
   now?: () => number
-  idleSweep?: Pick<StructuredAgentSessionIdleSweepDeps, 'intervalMs' | 'idleMs'>
+  idleSweep?: Pick<StructuredAgentSessionIdleSweepDeps, 'intervalMs' | 'idleMs' | 'keepsAgent'>
   usageLimitAutoContinue?: {
     isEnabled: () => boolean
     subscribe: (changed: () => void) => () => void

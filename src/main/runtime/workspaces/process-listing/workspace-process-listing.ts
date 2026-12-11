@@ -63,6 +63,7 @@ import { prWatchWorkspaceSources } from '../../agent-session/lifecycle/pr-watch-
 import { startPRWatchRuntime } from '../../agent-session/lifecycle/pr-watch-runtime'
 import { workerDockFailureSink } from '../../orchestration/dock/worker-dock-provider-failures'
 import { workerDockSourceOfSession } from '../../orchestration/dock/worker-dock-source'
+import { hostsLiveCall } from '../../../voice/voice-call-hosts'
 
 export abstract class OrcaRuntimeWithGetWorktreePs extends RuntimeChatWorkerEvents {
   protected readonly workerAutoReleaseActivity = new WorkerAutoReleaseActivity(
@@ -268,7 +269,11 @@ export abstract class OrcaRuntimeWithGetWorktreePs extends RuntimeChatWorkerEven
         ...this.botStructuredSessionHostDeps(() => this.requireStore()),
         claudeCliFlags: claudeCliFlagSupport,
         usageLimitAutoContinue: this.usageLimitAutoContinueHostDeps(),
-        idleSweep: { idleMs: () => nativeChatIdleStopMs(this.requireStore().getSettings()) },
+        idleSweep: {
+          idleMs: () => nativeChatIdleStopMs(this.requireStore().getSettings()),
+          // A call runs in the agent between turns; stopping it hangs up the caller.
+          keepsAgent: hostsLiveCall
+        },
         nativeChatVisuals: {
           isEnabled: () => this.requireStore().getSettings().nativeChatInlineVisuals !== false
         },
