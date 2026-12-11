@@ -122,4 +122,86 @@ describe('warm calls', () => {
     routes.close()
     server.close()
   })
+
+  it('passes on what the caller sends right after ready while the WebRTC leg still settles', async () => {
+    let port = 0
+    const routes = createVoiceRoutes({
+      bridges: new VoiceBridges(),
+      listenerPort: () => port,
+      startBridge: async (_botId, url) => {
+        const extension = new WsClient(url)
+        extension.on('open', () =>
+          extension.send(JSON.stringify({ type: 'ready', sessionId: 's-1' }))
+        )
+        extension.on('message', (data) => {
+          const { type } = JSON.parse(String(data)) as Frame
+          extension.send(JSON.stringify({ type: 'seen', reason: type }))
+        })
+        return 'chat-1'
+      },
+      setComputer: async () => {},
+      restartAgent: async () => true,
+      admin: {
+        enabled: () => true,
+        verify: async () => ({ by: 'ana@urun.sh', kind: 'call' as const }),
+        origin: () => 'https://admin.urun.sh',
+        bots: () => [{ id: 'bot-1', name: 'Ada' }]
+      }
+    })
+    const server = createServer()
+    server.on('upgrade', (request, socket, head) => routes.upgrade(request, socket, head))
+    const listening = Promise.withResolvers<void>()
+    server.listen(0, '127.0.0.1', listening.resolve)
+    await listening.promise
+    port = (server.address() as AddressInfo).port
+    const warm = await routes.prewarm('c1', 'bot-1')
+    if (warm.status !== 202) {
+      throw new Error(`prewarm answered ${warm.status}`)
+    }
+    // The ready a warm call held reaches the page before its leg's offer; the page clicks at once.
+    const browser = new WsClient(`ws://127.0.0.1:${port}/voice/call`, {
+      headers: { origin: 'https://admin.urun.sh' }
+    })
+    // Once the page has both ready and the offer the call is piped; a frame after that marks the end.
+    const seen: string[] = []
+    const done = Promise.withResolvers<string[]>()
+    let pending = 2
+    const settled = (): void => {
+      pending -= 1
+      if (pending === 0) {
+        browser.send(JSON.stringify({ type: 'after' }))
+      }
+    }
+    browser.on('open', () =>
+      browser.send(
+        JSON.stringify({
+          type: 'start',
+          grant: 'c1',
+          botId: 'bot-1',
+          warmId: warm.body.warmId,
+          rtc: true
+        })
+      )
+    )
+    browser.on('message', (data) => {
+      const frame = JSON.parse(String(data)) as Frame
+      if (frame.type === 'ready') {
+        browser.send(JSON.stringify({ type: 'create' }))
+        settled()
+      } else if (frame.type === 'rtc.offer') {
+        settled()
+      } else if (frame.type === 'seen' && (frame.reason === 'create' || frame.reason === 'after')) {
+        seen.push(frame.reason)
+        if (frame.reason === 'after') {
+          done.resolve(seen)
+        }
+      } else if (frame.type === 'ended') {
+        done.resolve([`ended: ${frame.reason}`])
+      }
+    })
+    expect(await done.promise).toEqual(['create', 'after'])
+    browser.close()
+    routes.close()
+    server.close()
+  })
 })
