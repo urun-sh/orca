@@ -1,6 +1,6 @@
 // The admin.urun.sh Talk page's call socket, the bot's bridge back into it, and the panel's bot list,
 // served on the runtime's own listener (the call itself runs in the bot's omp, via urun-live).
-//   WS   /voice/call                the browser: admin Origin, then {type:'start',grant,botId,warmId?,rtc?,screen?}
+//   WS   /voice/call                the browser: admin Origin, then {type:'start',grant,botId,warmId?,screen?}
 //   WS   /voice/bridge/<token>      the bot's urun-live extension, direct loopback only, token once
 //   GET  /voice/admin/bots          admin grant: the bots here
 //   POST /voice/prewarm             {botId}: dial the bot now; a start frame picks it up by warmId
@@ -17,8 +17,9 @@ import { VoiceCallThreads, type VoiceTranscriptThread } from './voice-call-trans
 import { dialBot, socketDialer, type VoiceDialDeps, type VoiceDialResult } from './voice-dial'
 import { VOICE_WARM_TTL_MS, VoiceWarms } from './voice-prewarm'
 
-// 1 s of 24 kHz PCM16 is 48 KB; the page sends ~100 ms frames.
-const VOICE_MAX_FRAME_BYTES = 256 * 1024
+// Bridge frames carry H.264 access units: a keyframe of a 1080p screen or the avatar at its source
+// rate runs to a few hundred KB.
+const VOICE_MAX_FRAME_BYTES = 1024 * 1024
 const START_TIMEOUT_MS = 10_000
 const PREWARM_BODY_MAX_BYTES = 4 * 1024
 const CALL_PATH = '/voice/call'
@@ -28,8 +29,6 @@ const StartFrame = z.object({
   grant: z.string(),
   botId: z.string(),
   warmId: z.string().optional(),
-  /** The page can take the call's media over WebRTC. */
-  rtc: z.boolean().optional(),
   /** The page shows the bot's shared screen: a second video track on the leg, stream id 'screen'. */
   screen: z.boolean().optional()
 })
@@ -240,10 +239,10 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
       return
     }
     label = `call to ${bot.name} by ${verified.by}`
-    // ICE and DTLS settle while the bot dials.
-    const rtcLeg = start.rtc
-      ? openVoiceRtcLeg(ws, label, { screen: start.screen === true })
-      : Promise.resolve(null)
+    // ICE, the TURN allocation and DTLS settle while the bot dials; a call without the leg has no media.
+    const rtcLeg = openVoiceRtcLeg(ws, label, { screen: start.screen === true }).catch(
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error)))
+    )
     const port = deps.listenerPort()
     if (port === null) {
       end('this Orca does not know its listener port')
@@ -282,11 +281,17 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
       joined.peer.close(1000)
       return
     }
+    const leg = await rtcLeg
+    if (leg instanceof Error) {
+      joined.peer.close(1000)
+      end(`no WebRTC leg: ${leg.message}`)
+      return
+    }
     const liveAt = Date.now()
     console.warn(`[voice] ${label} live after ${liveAt - openedAt} ms`)
     watchLiveCall({ label, botName: bot.name, liveAt }, ws, joined.peer)
     threads.attach(start.grant, joined.peer, { label, by: verified.by, botName: bot.name })
-    pipeCall(ws, joined.peer, await rtcLeg)
+    pipeCall(ws, joined.peer, leg)
   }
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): boolean => {
