@@ -31,6 +31,8 @@ import {
 } from './bot-group-delivery'
 import { stopBotGroup } from './bot-group-stop'
 import { pausedBotChatHoldsMail } from './bot-paused-mail'
+import { budgetHoldsMail } from './bot-budget-mail'
+import { botOfSession } from './bot-session-tabs'
 import {
   assertGroupPeerScope,
   liveGroupOperation,
@@ -97,6 +99,7 @@ export function markBotGroupRoomUnread(runtime: OrcaRuntimeService, sessionId: s
 export function botMailOwner(runtime: OrcaRuntimeService): StructuredMailOwner {
   return {
     mailHeld: (sessionId) => pausedBotChatHoldsMail(runtime, sessionId),
+    budgetHeld: budgetHoldsMail((sessionId) => botOfSession(runtime.bots, sessionId)),
     beforeSend: (input) =>
       isBotGroupMemberSession(input.sessionId) && runtimeBotGroups(runtime).reserveMailTurn(input),
     narrowBatch: (sessionId, messages) =>
