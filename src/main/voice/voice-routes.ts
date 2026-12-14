@@ -23,6 +23,13 @@ const START_TIMEOUT_MS = 10_000
 const PREWARM_BODY_MAX_BYTES = 4 * 1024
 const CALL_PATH = '/voice/call'
 const PREWARM_PATH = '/voice/prewarm'
+/** The page's pick of the region nearest the caller (`lax`, `east`): the bot starts its voice session
+ *  there, since the call's media goes to and from the caller. Anything else is dropped, never refused. */
+const CallRegion = z
+  .string()
+  .regex(/^[a-z0-9-]{1,32}$/)
+  .optional()
+  .catch(undefined)
 const StartFrame = z.object({
   type: z.literal('start'),
   grant: z.string(),
@@ -31,9 +38,10 @@ const StartFrame = z.object({
   /** The page can take the call's media over WebRTC. */
   rtc: z.boolean().optional(),
   /** The page shows the bot's shared screen: a second video track on the leg, stream id 'screen'. */
-  screen: z.boolean().optional()
+  screen: z.boolean().optional(),
+  region: CallRegion
 })
-const PrewarmBody = z.object({ botId: z.string().min(1) })
+const PrewarmBody = z.object({ botId: z.string().min(1), region: CallRegion })
 
 export type VoiceRoutesDeps = VoiceDialDeps & {
   /** The runtime listener's port, which the extension dials on loopback; null while unknown. */
@@ -58,7 +66,7 @@ export type VoicePrewarmAnswer =
 
 export type VoiceRoutes = WebSocketTransportRoutes & {
   /** POST /voice/prewarm's work, also run in-process for a bot's own call link. */
-  prewarm: (grant: string, botId: string) => Promise<VoicePrewarmAnswer>
+  prewarm: (grant: string, botId: string, region?: string) => Promise<VoicePrewarmAnswer>
   /** Where the call a link's grant picks up posts its words: the thread the link was asked from. */
   transcriptTo: (grant: string, thread: VoiceTranscriptThread) => void
 }
@@ -159,7 +167,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     if (path === PREWARM_PATH && request.method === 'POST') {
       const body = PrewarmBody.safeParse(await readJson(request)).data
       const answer = body
-        ? await prewarm(grant, body.botId)
+        ? await prewarm(grant, body.botId, body.region)
         : { status: 404, body: { error: 'expected {botId}' } }
       json(response, answer.status, answer.body, cors)
       return
@@ -176,7 +184,11 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     json(response, 200, { bots: deps.admin.bots() }, cors)
   }
 
-  const prewarm = async (grant: string, botId: string): Promise<VoicePrewarmAnswer> => {
+  const prewarm = async (
+    grant: string,
+    botId: string,
+    region?: string
+  ): Promise<VoicePrewarmAnswer> => {
     const verified = await deps.admin.verify(grant, botId)
     if (!verified) {
       return { status: 401, body: { error: 'unauthorized' } }
@@ -196,7 +208,7 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     if (!warm.dialing) {
       const label = `warm call to ${bot.name} by ${verified.by}`
       console.warn(`[voice] ${label}: dialing`)
-      warm.hold(dialBot(deps, { bot, by: verified.by, port, label }, warm.dialer))
+      warm.hold(dialBot(deps, { bot, by: verified.by, port, label, region }, warm.dialer))
     }
     return {
       status: 202,
@@ -273,7 +285,11 @@ export function createVoiceRoutes(deps: VoiceRoutesDeps): VoiceRoutes {
     }
     if (!joined) {
       warms.dropBot(bot.id)
-      joined = await dialBot(deps, { bot, by: verified.by, port, label }, dialer)
+      joined = await dialBot(
+        deps,
+        { bot, by: verified.by, port, label, region: start.region },
+        dialer
+      )
     }
     if ('failed' in joined) {
       end(joined.failed)

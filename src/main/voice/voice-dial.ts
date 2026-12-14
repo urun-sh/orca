@@ -104,16 +104,27 @@ function watchComputer(peer: WebSocket, set: (on: boolean) => void): void {
 
 export async function dialBot(
   deps: VoiceDialDeps,
-  call: { bot: { id: string; name: string }; by: string; port: number; label: string },
+  call: {
+    bot: { id: string; name: string }
+    by: string
+    port: number
+    label: string
+    /** The page's pick of the caller's nearest region; the bot reads it off the bridge URL. */
+    region?: string
+  },
   dialer: VoiceDialer
 ): Promise<VoiceDialResult> {
-  const { bot, by, port, label } = call
+  const { bot, by, port, label, region } = call
   const join = async (): Promise<{ peer: WebSocket } | { failed: string; retry: boolean }> => {
     const bridge = deps.bridges.mint()
     const off = dialer.onGone(bridge.cancel)
     let host: string
     try {
-      host = await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
+      const url = new URL(`ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`)
+      if (region) {
+        url.searchParams.set('region', region)
+      }
+      host = await deps.startBridge(bot.id, url.toString(), by)
     } catch (error) {
       bridge.cancel()
       off()

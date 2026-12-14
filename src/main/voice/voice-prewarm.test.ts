@@ -204,4 +204,67 @@ describe('warm calls', () => {
     routes.close()
     server.close()
   })
+
+  // Item 2760: the call's media goes to and from the caller, so the bot starts its voice session in the
+  // region the page picked as the caller's nearest; a name Orca cannot pass on leaves the call as it was.
+  it("puts the page's region on the bot's bridge URL, cold and warm", async () => {
+    let port = 0
+    const starts: string[] = []
+    const routes = createVoiceRoutes({
+      bridges: new VoiceBridges(),
+      listenerPort: () => port,
+      startBridge: async (_botId, url) => {
+        starts.push(url)
+        const extension = new WsClient(url)
+        extension.on('open', () =>
+          extension.send(JSON.stringify({ type: 'ready', sessionId: `s-${starts.length}` }))
+        )
+        return 'chat-1'
+      },
+      setComputer: async () => {},
+      restartAgent: async () => true,
+      admin: {
+        enabled: () => true,
+        verify: async (grant) => ({
+          by: 'ana@urun.sh',
+          kind: grant === 'c1' ? ('call' as const) : ('admin' as const)
+        }),
+        origin: () => 'https://admin.urun.sh',
+        bots: () => [{ id: 'bot-1', name: 'Ada' }]
+      }
+    })
+    const server = createServer()
+    server.on('upgrade', (request, socket, head) => routes.upgrade(request, socket, head))
+    const listening = Promise.withResolvers<void>()
+    server.listen(0, '127.0.0.1', listening.resolve)
+    await listening.promise
+    port = (server.address() as AddressInfo).port
+    const call = (start: object): Promise<Frame> => {
+      const browser = new WsClient(`ws://127.0.0.1:${port}/voice/call`, {
+        headers: { origin: 'https://admin.urun.sh' }
+      })
+      const { promise, resolve } = Promise.withResolvers<Frame>()
+      browser.on('open', () => browser.send(JSON.stringify({ type: 'start', ...start })))
+      browser.on('message', (data) => {
+        const frame = JSON.parse(String(data)) as Frame
+        if (frame.type === 'ready' || frame.type === 'ended') {
+          resolve(frame)
+          browser.close()
+        }
+      })
+      return promise
+    }
+    const region = (url: string | undefined): string | null =>
+      url ? new URL(url).searchParams.get('region') : 'no dial'
+
+    expect((await call({ grant: 'v1', botId: 'bot-1', region: 'lax' })).type).toBe('ready')
+    expect(region(starts[0])).toBe('lax')
+    expect((await call({ grant: 'v1', botId: 'bot-1', region: 'not a region!' })).type).toBe('ready')
+    expect(region(starts[1])).toBeNull()
+    const warm = await routes.prewarm('c1', 'bot-1', 'east')
+    expect(warm.status).toBe(202)
+    expect(region(starts[2])).toBe('east')
+    routes.close()
+    server.close()
+  })
 })
