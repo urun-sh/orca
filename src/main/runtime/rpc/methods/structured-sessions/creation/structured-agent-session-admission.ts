@@ -1,3 +1,4 @@
+import { withPhaseSpan } from '../../../../../observability/phase-span'
 import {
   abortSignalReason,
   throwIfSignalAborted
@@ -75,7 +76,7 @@ export class NewChatAdmissionQueue {
       )
       return start()
     }
-    await this.admit(signal)
+    await withPhaseSpan('agent_session.admission', () => this.admit(signal))
     try {
       // The wait can end before the start does; never launch one the caller already cancelled.
       throwIfSignalAborted(signal)

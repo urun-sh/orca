@@ -1,3 +1,5 @@
+import { runWithGitReadMemo } from '../../../../../../../git/command-runner/git-read-memo'
+import { withPhaseSpan } from '../../../../../../../observability/phase-span'
 import type { TuiAgent } from '../../../../../../../../shared/agent-launch/catalog/tui-agent'
 import { isTuiAgent } from '../../../../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { AgentLaunchModeReceipt as WorkerStartModeReceipt } from '../../../../../../../../shared/agent-launch/contracts/agent-launch-intent'
@@ -51,12 +53,30 @@ export async function preflightWorkerAgentOnHost(args: {
 }): Promise<WorkerStartModeReceipt> {
   const { runtime, agent, creationTarget } = args
   const place = args.resolvedWorktree ? { worktreeId: args.resolvedWorktree.id } : creationTarget
-  // The chat check adds "new enough" for chats; a too-old CLI falls back or refuses there.
-  const mode = await resolveWorkerStartModeOnHost(runtime, args.mode, place, agent)
-  const repoSelector = creationTarget?.repoSelector ?? args.resolvedWorktree?.repoId
-  // Installed is checked for every mode: a chat check alone never proves the CLI is there.
-  await refuseUninstalledWorkerAgent(runtime, { agent, repoSelector, terminal: args.terminal })
-  return mode
+  const [mode, installed] = await runWithGitReadMemo(() =>
+    Promise.allSettled([
+      // The chat check adds "new enough" for chats; a too-old CLI falls back or refuses there.
+      withPhaseSpan('worker_start.mode_support', () =>
+        resolveWorkerStartModeOnHost(runtime, args.mode, place, agent)
+      ),
+      // Installed is checked for every mode: a chat check alone never proves the CLI is there.
+      withPhaseSpan('worker_start.agent_installed', () =>
+        refuseUninstalledWorkerAgent(runtime, {
+          agent,
+          repoSelector: creationTarget?.repoSelector ?? args.resolvedWorktree?.repoId,
+          terminal: args.terminal
+        })
+      )
+    ])
+  )
+  // A mode refusal still outranks a missing CLI, as when the two ran in sequence.
+  if (mode.status === 'rejected') {
+    throw mode.reason
+  }
+  if (installed.status === 'rejected') {
+    throw installed.reason
+  }
+  return mode.value
 }
 
 /** Every worker start's installed-agent check, before any workspace, terminal or Dispatch exists. An

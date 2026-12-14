@@ -1,3 +1,4 @@
+import { runWithGitReadMemo } from '../../../git/command-runner/git-read-memo'
 import { assertOpenCodeModelLaunchPreferencesAbsent } from '../../../opencode/model-launch/opencode-model-startup-plan'
 import {
   formatAmbiguousCwdParentMessage,
@@ -49,7 +50,7 @@ export abstract class OrcaRuntimeWithCreateManagedWorktree extends OrcaRuntimeWi
     const rearm: PreparationRearmHolder = { fire: () => {} }
     try {
       return await trackRuntimeWorkspaceCreate(args, (events) =>
-        this.performManagedWorktreeCreate(args, rearm, events)
+        runWithGitReadMemo(() => this.performManagedWorktreeCreate(args, rearm, events))
       )
     } finally {
       rearm.fire()

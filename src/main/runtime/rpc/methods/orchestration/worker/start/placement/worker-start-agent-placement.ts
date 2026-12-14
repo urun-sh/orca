@@ -1,3 +1,4 @@
+import { withPhaseSpan } from '../../../../../../../observability/phase-span'
 import type { RuntimeTerminalCreate } from '../../../../../../../../shared/terminal/runtime/runtime-terminal-create-contract'
 /** Use the shared executor for new workers; structured worktrees omit startup agent, then resolve host support before chat creation.
  * Keep worker lineage/effects and background presentation in factories; caller passes the pre-decided mode.
@@ -140,71 +141,73 @@ async function launchWorkerAgent(
   let terminalCreation: RuntimeTerminalCreate | undefined
   let launched: Awaited<ReturnType<typeof executeAgentLaunch>>
   try {
-    launched = await executeAgentLaunch({
-      runtime: args.runtime,
-      intent: {
-        agent,
-        // The worker's own factory builds the create from the dispatch, so the target carries none.
-        target: existing
-          ? { kind: 'existing', worktree: existing.id }
-          : { kind: 'create-worktree', create: {} },
-        launchSource: 'orchestration'
-      },
-      decidedMode: args.mode,
-      vocabulary: WORKER_START_VOCABULARY,
-      onStage: (stage) =>
-        args.onStage(stage === 'worktree_create' ? 'worktree_create' : 'terminal_create'),
-      workspaces: {
-        createRecoveryShell: async (worktreeId) => {
-          const shell = await args.runtime.createTerminal(`id:${worktreeId}`, {
-            surfaceOwner: false
-          })
-          args.effects.push({
-            kind: 'terminal',
-            role: 'recovery_shell',
-            action: 'created',
-            id: shell.handle,
-            tabId: shell.tabId
-          })
+    launched = await withPhaseSpan('worker_start.agent_launch', () =>
+      executeAgentLaunch({
+        runtime: args.runtime,
+        intent: {
+          agent,
+          // The worker's own factory builds the create from the dispatch, so the target carries none.
+          target: existing
+            ? { kind: 'existing', worktree: existing.id }
+            : { kind: 'create-worktree', create: {} },
+          launchSource: 'orchestration'
         },
-        createWorktree: async ({ startupAgent, promisedAgentChat, onWorkspaceCreated }) => {
-          created = await createWorkerWorktree({
-            runtime: args.runtime,
-            db: args.db,
-            dispatchId: args.dispatchId,
-            requestedWorktree: args.requestedWorktree,
-            target: requirePlacement(args.creationTarget),
-            orchestrationContext: {
-              taskId: args.taskId,
-              orchestrationRunId: args.orchestrationRunId
-            },
-            params: args.params,
-            agent,
-            // The executor withholds the startup agent exactly when the worker is to be a session.
-            withAgentTerminal: startupAgent !== undefined,
-            promisedAgentChat,
-            onWorkspaceCreated,
-            ...(args.launch.preferences ? { launchPreferences: args.launch.preferences } : {}),
-            effects: args.effects
-          })
-          return {
-            worktreeId: created.worktree.id,
-            startupTerminalHandle: created.terminalHandle,
-            startupTerminalCreation: created.terminalCreation
+        decidedMode: args.mode,
+        vocabulary: WORKER_START_VOCABULARY,
+        onStage: (stage) =>
+          args.onStage(stage === 'worktree_create' ? 'worktree_create' : 'terminal_create'),
+        workspaces: {
+          createRecoveryShell: async (worktreeId) => {
+            const shell = await args.runtime.createTerminal(`id:${worktreeId}`, {
+              surfaceOwner: false
+            })
+            args.effects.push({
+              kind: 'terminal',
+              role: 'recovery_shell',
+              action: 'created',
+              id: shell.handle,
+              tabId: shell.tabId
+            })
+          },
+          createWorktree: async ({ startupAgent, promisedAgentChat, onWorkspaceCreated }) => {
+            created = await createWorkerWorktree({
+              runtime: args.runtime,
+              db: args.db,
+              dispatchId: args.dispatchId,
+              requestedWorktree: args.requestedWorktree,
+              target: requirePlacement(args.creationTarget),
+              orchestrationContext: {
+                taskId: args.taskId,
+                orchestrationRunId: args.orchestrationRunId
+              },
+              params: args.params,
+              agent,
+              // The executor withholds the startup agent exactly when the worker is to be a session.
+              withAgentTerminal: startupAgent !== undefined,
+              promisedAgentChat,
+              onWorkspaceCreated,
+              ...(args.launch.preferences ? { launchPreferences: args.launch.preferences } : {}),
+              effects: args.effects
+            })
+            return {
+              worktreeId: created.worktree.id,
+              startupTerminalHandle: created.terminalHandle,
+              startupTerminalCreation: created.terminalCreation
+            }
           }
-        }
-      },
-      surfaces: workerSurfaceFactory(
-        args,
-        agent,
-        (terminal) => {
-          terminalCreation = terminal
         },
-        (session) => {
-          structuredSession = session
-        }
-      )
-    })
+        surfaces: workerSurfaceFactory(
+          args,
+          agent,
+          (terminal) => {
+            terminalCreation = terminal
+          },
+          (session) => {
+            structuredSession = session
+          }
+        )
+      })
+    )
   } catch (error) {
     // The caller only sees a returned placement, so a session made before this throw is ours.
     await tearDownFailedWorkerStart({
