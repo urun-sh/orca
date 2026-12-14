@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_NEW_CHAT_ADMISSION_CAP,
   NEW_CHAT_ADMISSION_CAP_ENV,
+  NEW_CHAT_ADMISSION_CAP_FILE_ENV,
   NewChatAdmissionQueue,
   newChatAdmissionCap
 } from './structured-agent-session-admission'
@@ -260,6 +264,35 @@ describe('newChatAdmissionCap', () => {
     for (const junk of ['many', '-1', '2.5', '1e400']) {
       expect(newChatAdmissionCap({ [NEW_CHAT_ADMISSION_CAP_ENV]: junk })).toBe(40)
     }
+  })
+
+  describe('cap file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'admission-cap-'))
+    const file = join(dir, 'cap')
+    const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+      [NEW_CHAT_ADMISSION_CAP_FILE_ENV]: file,
+      ...extra
+    })
+
+    afterEach(() => rmSync(file, { force: true }))
+
+    it('wins over the env value and follows each edit without a restart', () => {
+      const e = env({ [NEW_CHAT_ADMISSION_CAP_ENV]: '60' })
+      writeFileSync(file, '25\n')
+      expect(newChatAdmissionCap(e)).toBe(25)
+      writeFileSync(file, '10\n')
+      expect(newChatAdmissionCap(e)).toBe(10)
+    })
+
+    it('falls back to the env value when the file is missing, blank or malformed', () => {
+      const e = env({ [NEW_CHAT_ADMISSION_CAP_ENV]: '60' })
+      expect(newChatAdmissionCap(e)).toBe(60)
+      for (const junk of ['', '  \n', 'many', '-1', '2.5']) {
+        writeFileSync(file, junk)
+        expect(newChatAdmissionCap(e)).toBe(60)
+      }
+      expect(newChatAdmissionCap(env())).toBe(40)
+    })
   })
 })
 
