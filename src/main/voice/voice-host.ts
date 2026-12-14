@@ -4,6 +4,7 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
 import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
 import { VoiceBridges } from './voice-bridge'
+import { releaseMailWhenCallsEnd } from './voice-call-mail-hold'
 import type { VoiceTranscriptThread } from './voice-call-transcript'
 import { createVoiceRoutes, type VoiceRoutes } from './voice-routes'
 
@@ -32,6 +33,7 @@ function adminBotToken(): string {
 }
 
 export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransportRoutes {
+  releaseMailWhenCallsEnd(runtime)
   routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,

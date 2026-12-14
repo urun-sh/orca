@@ -33,6 +33,7 @@ import { stopBotGroup } from './bot-group-stop'
 import { pausedBotChatHoldsMail } from './bot-paused-mail'
 import { budgetHoldsMail } from './bot-budget-mail'
 import { botOfSession } from './bot-session-tabs'
+import { hostsLiveCall } from '../voice/voice-call-hosts'
 import {
   assertGroupPeerScope,
   liveGroupOperation,
@@ -94,11 +95,11 @@ export function markBotGroupRoomUnread(runtime: OrcaRuntimeService, sessionId: s
 
 /** After the open returns: give groups saved before homes their own, then resume the group turns a
  *  restart left between reservation and native admission. */
-/** Bot rules for a chat's mail: group rules for group members, and a paused bot's chats hold
- *  theirs; other sessions pass through. */
+/** Bot rules for a chat's mail: group rules for group members, a paused bot's chats hold theirs, and
+ *  a chat on a live call holds it until the call ends (releaseCallMail); other sessions pass through. */
 export function botMailOwner(runtime: OrcaRuntimeService): StructuredMailOwner {
   return {
-    mailHeld: (sessionId) => pausedBotChatHoldsMail(runtime, sessionId),
+    mailHeld: (sessionId) => hostsLiveCall(sessionId) || pausedBotChatHoldsMail(runtime, sessionId),
     budgetHeld: budgetHoldsMail((sessionId) => botOfSession(runtime.bots, sessionId)),
     beforeSend: (input) =>
       isBotGroupMemberSession(input.sessionId) && runtimeBotGroups(runtime).reserveMailTurn(input),
