@@ -187,7 +187,8 @@ describe('budget admission', () => {
           sessionId: 'chat',
           clientMessageId: 'm',
           fingerprint: 'f'
-        }))
+        })),
+        inLiveCall: vi.fn(async () => false)
       } as never,
       { watch: async () => current, deliver: vi.fn(), couldNotStart: vi.fn() } as never,
       undefined,
