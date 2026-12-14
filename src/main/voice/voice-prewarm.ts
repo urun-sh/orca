@@ -32,7 +32,9 @@ export class VoiceWarm {
     readonly grant: string,
     now: number,
     onExpire: () => void,
-    ttlMs = VOICE_WARM_TTL_MS
+    ttlMs = VOICE_WARM_TTL_MS,
+    /** The page the bot's call browser opens at the start, from `voice-link --open`. */
+    readonly open?: string
   ) {
     this.expiresAt = now + ttlMs
     // Unpicked, it ends; picked up, its id stays spent until then.
@@ -140,7 +142,8 @@ export class VoiceWarms {
   open(
     botId: string,
     grant: string,
-    callGrant: boolean
+    callGrant: boolean,
+    open?: string
   ): VoiceWarm | 'this call link was already used' {
     const earlier = this.#byGrant.get(grant)
     if (callGrant && earlier) {
@@ -152,7 +155,8 @@ export class VoiceWarms {
       grant,
       this.now(),
       () => this.#forget(warm),
-      this.ttlMs
+      this.ttlMs,
+      open
     )
     this.#byId.set(warm.id, warm)
     this.#byGrant.set(grant, warm)

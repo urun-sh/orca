@@ -90,14 +90,15 @@ export function setVoiceListener(wsEndpoint: string | null): void {
 export async function voiceCallLink(
   bot: { id: string; name: string },
   user: string,
-  transcriptTo?: VoiceTranscriptThread
+  transcriptTo?: VoiceTranscriptThread,
+  open?: string
 ): Promise<{ url: string; expiresAt: string }> {
   if (!routes) {
     throw new Error('voice calls are not served on this Orca yet')
   }
   const panel = { origin: adminOrigin(), botToken: adminBotToken() }
   const link = await mintVoiceCallLink(panel, { botId: bot.id, botName: bot.name, user })
-  const warm = await routes.prewarm(link.grant, bot.id)
+  const warm = await routes.prewarm(link.grant, bot.id, open)
   if (warm.status !== 202) {
     throw new Error(`could not dial ${bot.name} ahead of the call: ${warm.body.error}`)
   }

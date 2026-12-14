@@ -95,7 +95,7 @@ export const BOT_VOICE_LINK_METHOD = defineMethod({
   permission: 'workspace',
   params: BotVoiceLink,
   handler: async (
-    { callerSessionId, user },
+    { callerSessionId, user, open },
     context
   ): Promise<{ url: string; expiresAt: string }> => {
     const { runtime, pairedDeviceId } = context
@@ -109,6 +109,6 @@ export const BOT_VOICE_LINK_METHOD = defineMethod({
     if (!bot) {
       throw new InvalidArgumentError("Run this from a bot's chat.")
     }
-    return voiceCallLink(bot, user, threadTranscript(runtime, bot.id, callerSessionId))
+    return voiceCallLink(bot, user, threadTranscript(runtime, bot.id, callerSessionId), open)
   }
 })
