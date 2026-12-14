@@ -1,3 +1,4 @@
+import { withPhaseSpan } from '../../../../../../../observability/phase-span'
 import type { RuntimeTerminalCreate } from '../../../../../../../../shared/terminal/runtime/runtime-terminal-create-contract'
 /** Create PTY worktrees agent-first; structured workers create sessions afterwards without startup agents. Setup/default tabs/lineage stay identical. */
 
@@ -147,53 +148,58 @@ export async function createWorkerWorktree(args: {
 }> {
   const { runtime, db, dispatchId, requestedWorktree, target, params, effects } = args
   const setupDecision = resolveUnattendedSetupDecision(
-    await runtime.showRepo(target.repoSelector),
+    await withPhaseSpan('worker_start.show_repo', () => runtime.showRepo(target.repoSelector)),
     params.setup
   )
   let terminalCreation: RuntimeTerminalCreate | undefined
   db.recordWorkerStage({ dispatchId, stage: 'worktree_creating', effects })
-  const created = await runtime.createManagedWorktree({
-    onStartupTerminalCreated: (terminal) => {
-      terminalCreation = terminal
-    },
-    repoSelector: target.repoSelector,
-    ...(await resolveWorkerWorktreeName(runtime, target.repoSelector, params.name)),
-    baseBranch: params.baseBranch,
-    displayName: params.displayName,
-    ...(params.displayName !== undefined ? { displayNameKind: 'user' as const } : {}),
-    comment: params.comment,
-    // setupDecision runs setup without the legacy runHooks activation side effect.
-    runHooks: false,
-    setupDecision,
-    awaitTerminalProvisioning: true,
-    observeSetupCompletion: true,
-    createdWithAgent: args.agent,
-    ...(args.promisedAgentChat ? { promisedAgentChat: true } : {}),
-    ...(args.onWorkspaceCreated ? { onWorkspaceCreated: args.onWorkspaceCreated } : {}),
-    ...(args.withAgentTerminal
-      ? {
-          startupAgent: args.agent,
-          startupLaunchSource: 'orchestration',
-          startupSuppressUpdatePrompt: true,
-          ...(args.launchPreferences ? { startupLaunchPreferences: args.launchPreferences } : {})
-        }
-      : {}),
-    activate: false,
-    lineage: target.crossStoreParent
-      ? {
-          crossStoreParent: target.crossStoreParent,
-          crossStoreParentInferredFrom: 'orchestration-context'
-        }
-      : {
-          parentWorktree: target.parentWorktreeId,
-          ...(target.parentFolderWorkspace
-            ? { parentWorkspace: target.parentFolderWorkspace }
-            : {}),
-          noParent: requestedWorktree === 'new-top-level',
-          callerTerminalHandle: params.from,
-          orchestrationContext: args.orchestrationContext
-        }
-  })
+  const nameArgs = await withPhaseSpan('worker_start.resolve_name', () =>
+    resolveWorkerWorktreeName(runtime, target.repoSelector, params.name)
+  )
+  const created = await withPhaseSpan('worker_start.create_worktree', () =>
+    runtime.createManagedWorktree({
+      onStartupTerminalCreated: (terminal) => {
+        terminalCreation = terminal
+      },
+      repoSelector: target.repoSelector,
+      ...nameArgs,
+      baseBranch: params.baseBranch,
+      displayName: params.displayName,
+      ...(params.displayName !== undefined ? { displayNameKind: 'user' as const } : {}),
+      comment: params.comment,
+      // setupDecision runs setup without the legacy runHooks activation side effect.
+      runHooks: false,
+      setupDecision,
+      awaitTerminalProvisioning: true,
+      observeSetupCompletion: true,
+      createdWithAgent: args.agent,
+      ...(args.promisedAgentChat ? { promisedAgentChat: true } : {}),
+      ...(args.onWorkspaceCreated ? { onWorkspaceCreated: args.onWorkspaceCreated } : {}),
+      ...(args.withAgentTerminal
+        ? {
+            startupAgent: args.agent,
+            startupLaunchSource: 'orchestration',
+            startupSuppressUpdatePrompt: true,
+            ...(args.launchPreferences ? { startupLaunchPreferences: args.launchPreferences } : {})
+          }
+        : {}),
+      activate: false,
+      lineage: target.crossStoreParent
+        ? {
+            crossStoreParent: target.crossStoreParent,
+            crossStoreParentInferredFrom: 'orchestration-context'
+          }
+        : {
+            parentWorktree: target.parentWorktreeId,
+            ...(target.parentFolderWorkspace
+              ? { parentWorkspace: target.parentFolderWorkspace }
+              : {}),
+            noParent: requestedWorktree === 'new-top-level',
+            callerTerminalHandle: params.from,
+            orchestrationContext: args.orchestrationContext
+          }
+    })
+  )
   const terminalHandle = created.startupTerminal?.handle
   effects.push({
     kind: 'worktree',
@@ -219,9 +225,11 @@ export async function createWorkerWorktree(args: {
   if (args.withAgentTerminal && !terminalHandle) {
     throw new Error(created.warning ?? 'Agent-first worktree creation returned no terminal.')
   }
-  const listed = await runtime.listTerminals(`id:${created.worktree.id}`, undefined, {
-    includeVisualLayouts: false
-  })
+  const listed = await withPhaseSpan('worker_start.list_terminals', () =>
+    runtime.listTerminals(`id:${created.worktree.id}`, undefined, {
+      includeVisualLayouts: false
+    })
+  )
   const setupTerminalHandle = created.setupReceipt?.terminalHandle
   for (const terminal of listed.terminals) {
     const role =

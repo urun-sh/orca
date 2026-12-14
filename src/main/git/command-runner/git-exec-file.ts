@@ -1,3 +1,4 @@
+import { runGitWithReadMemo } from './git-read-memo'
 import { withGitSpan } from '../../observability/instrumentation'
 import {
   resolveGitFetchHeadCommand,
@@ -30,7 +31,11 @@ import {
   findGitSubcommandIndex
 } from '../../../shared/git/commands/git-command-classification'
 import { createAbortError } from './process-capture/abort-error'
-import { readCapturedGitBuffer, readCapturedGitString } from './process-capture/captured-git-output'
+import {
+  readCapturedGitBuffer,
+  readCapturedGitString,
+  withCapturedErrorStdout
+} from './process-capture/captured-git-output'
 import { runUnlessGitCwdKnownMissing } from './host-routing/missing-git-spawn-cwd'
 import { trackGitWorktreeMutation } from './git-worktree-mutation-state'
 import { trackGitRefMutation } from './git-ref-mutation-state'
@@ -204,17 +209,11 @@ async function gitExecFileAsyncUnlocked(
   )
 }
 
-/** Callers parse stdout of non-zero exits (check-ignore exit 1), so strip the fence there too. */
-function withCapturedErrorStdout(error: unknown, command: ResolvedCommand): unknown {
-  if (command.captured && error && typeof error === 'object' && 'stdout' in error) {
-    if (typeof error.stdout === 'string') {
-      error.stdout = readCapturedGitString(error.stdout, command)
-    }
-  }
-  return error
+export function gitExecFileAsync(args: string[], callerOptions: GitExecOptions) {
+  return runGitWithReadMemo(args, callerOptions, () => spawnGitExecFileAsync(args, callerOptions))
 }
 
-export function gitExecFileAsync(args: string[], callerOptions: GitExecOptions) {
+function spawnGitExecFileAsync(args: string[], callerOptions: GitExecOptions) {
   const options = routeLocalGitOptions(callerOptions)
   const releaseMutation = trackGitWorktreeMutation(args, options)
   const releaseRefMutation = trackGitRefMutation(args)

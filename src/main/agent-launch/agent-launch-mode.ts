@@ -1,4 +1,5 @@
 /** Chat defaults may fall back; explicit chat is refused only conclusively before launch effects. */
+import { withPhaseSpan } from '../observability/phase-span'
 
 import { requestsCwdOutsideWorkspaceRoot } from '../../shared/shell/launch/terminal-startup-cwd'
 import type { AgentLaunchModeReceipt } from '../../shared/agent-launch/contracts/agent-launch-intent'
@@ -198,7 +199,9 @@ export async function resolveAgentLaunchModeOnHost(
       launchCwdRelation(context) === 'custom'
     )
   }
-  const support = await readStructuredCreateSupport(runtime, place, agent)
+  const support = await withPhaseSpan('agent_launch.create_support', () =>
+    readStructuredCreateSupport(runtime, place, agent)
+  )
   const settlement = context ? { ...context, agent } : undefined
   try {
     return downgradeAgentLaunchModeForHost(receipt, support, vocabulary, settlement)

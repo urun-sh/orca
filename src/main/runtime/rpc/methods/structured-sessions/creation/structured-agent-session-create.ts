@@ -1,3 +1,4 @@
+import { withPhaseSpan } from '../../../../../observability/phase-span'
 import { computeAgentSessionPayloadFingerprint } from '../../../../../../shared/agent-session/lifecycle/operations/agent-session-mutation-envelope'
 import type { StructuredSessionSurface } from '../../../../agent-session/lifecycle/structured-agent-session-close'
 import { structuredAgentSessionTabId } from '../../../../../../shared/agent-session/view/structured-agent-session-projection'
@@ -296,18 +297,22 @@ export async function createStructuredAgentSessionForWorktree(args: {
         payloadFingerprint: structuredAgentSessionCreateIntentFingerprint(args)
       }
     : args.envelope
-  const prepared = await resolveUncommittedStructuredCreate(
-    () => prepareStructuredAgentSessionCreateForWorktree({ ...args, envelope }),
-    args.agent
+  const prepared = await withPhaseSpan('worker_start.session_prepare', () =>
+    resolveUncommittedStructuredCreate(
+      () => prepareStructuredAgentSessionCreateForWorktree({ ...args, envelope }),
+      args.agent
+    )
   )
   if ('refusal' in prepared) {
     return { ok: false, refusal: prepared.refusal }
   }
   assertAgentPromptRequestActive(args.signal)
-  return commitStructuredAgentSessionCreate({
-    runtime: args.runtime,
-    caller: args.caller,
-    prepared: args.publishTab === false ? { ...prepared, tab: null } : prepared,
-    activate: args.activate
-  })
+  return withPhaseSpan('worker_start.session_commit', () =>
+    commitStructuredAgentSessionCreate({
+      runtime: args.runtime,
+      caller: args.caller,
+      prepared: args.publishTab === false ? { ...prepared, tab: null } : prepared,
+      activate: args.activate
+    })
+  )
 }
