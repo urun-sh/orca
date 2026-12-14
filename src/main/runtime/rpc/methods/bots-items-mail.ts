@@ -170,6 +170,8 @@ export async function sendBotItemMail(
       eventId: botItemEventId(event.id),
       kind: event.kind
     })),
+    // Budget admission: an owner's change is a person's turn.
+    itemActor: owed.changes.some(({ event }) => event.actor.kind === 'owner') ? 'owner' : 'other',
     // Delivered as the chat's image blocks, as chat sends a pasted image.
     ...(images.length > 0 ? { images } : {}),
     // The owner's answer to a question the item's chat asked while its thread's turn ran; the reader

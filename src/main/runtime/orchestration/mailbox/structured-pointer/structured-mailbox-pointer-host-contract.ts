@@ -52,6 +52,7 @@ export type StructuredMailboxPointerHost = {
    *  `ended` is mail it will never carry, retired so selection moves past it. */
   narrowBatch?: StructuredMailOwner['narrowBatch']
   mailHeld?: StructuredMailOwner['mailHeld']
+  budgetHeld?: StructuredMailOwner['budgetHeld']
 }
 
 /** A session owner's rules for the mail it receives: what one turn carries, and admitting it. */
@@ -63,6 +64,14 @@ export type StructuredMailOwner = {
   beforeSend: (input: Parameters<StructuredMailboxPointerHost['send']>[0]) => void
   /** The session takes no mail now (a paused bot's chat): it stays unread, and waiting cards stay queued. */
   mailHeld: (sessionId: string) => boolean
+  /** The session's bot has spent what its budget lane allows a new turn: `mail` waits unread, and
+   *  `release` runs when the lane admits it. A resend or a turn a person started is never asked. */
+  budgetHeld?: (
+    sessionId: string,
+    message: MessageRow,
+    release: () => void,
+    itemNumber?: number
+  ) => boolean
 }
 
 export type StructuredMailFollowUp = (

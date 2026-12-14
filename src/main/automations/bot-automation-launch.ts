@@ -3,6 +3,7 @@ import type {
   AutomationBotResultsTo
 } from '../../shared/automations/automation-definition'
 import type { AutomationRun } from '../../shared/automations/history/automation-run'
+import { awaitAutomationRunBudget } from '../bots/bot-budget-automation-run'
 import { automationRunMemoryLabel } from '../bots/bot-turn-source'
 import { automationRunOperationId } from './launch/automation-run-operation'
 import { LINEAR_ISSUE_KEY_PATTERN } from '../../shared/connector-bot-linear-contract'
@@ -166,9 +167,13 @@ export function missedItsThread(
 export function createBotAutomationDispatcher(
   sessions: BotAutomationSessions,
   results: BotRunResults,
-  threads?: BotRunThreads
+  threads?: BotRunThreads,
+  budget?: Parameters<typeof awaitAutomationRunBudget>[3]
 ): AutomationBotLauncher {
   return async ({ automation, run, target }) => {
+    // Before the watch and the prompt: a run the bot's budget lane holds begins nothing, and is
+    // started in arrival order once admitted.
+    await awaitAutomationRunBudget(target.bot.id, automation, run, budget)
     const turns = await results.watch()
     const asker = run.event ? automationEventAsker(run.event, target.bot.members) : null
     const text =

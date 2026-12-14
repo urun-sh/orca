@@ -8,7 +8,7 @@ import {
   shouldReleaseOrchestrationPointer,
   type OrchestrationMessageWaiter
 } from '../terminal-pointer/mailbox-pointer-eligibility'
-import { mintAgentSessionOperationId } from './structured-pointer-operation-id'
+import { structuredMailOperation } from './structured-pointer-operation-id'
 import type {
   StructuredMailFollowUp,
   StructuredPointerDeliveryDependencies
@@ -270,6 +270,11 @@ export class OrchestrationStructuredMailboxPointerDelivery<
     const reportItem = this.deps.reportItem
       ? await this.deps.reportItem(db, message).catch(() => null)
       : null
+    // A resend is an earlier admitted turn; a new one waits unread while its bot's budget lane holds it.
+    const release = () => this.redeliver(mailboxHandle)
+    if (!again && this.deps.host.budgetHeld?.(sessionId, message, release, reportItem?.number)) {
+      return 'next'
+    }
     const fence = this.deps.host.currentFence(sessionId)
     if (fence === null) {
       return 'park'
@@ -289,9 +294,7 @@ export class OrchestrationStructuredMailboxPointerDelivery<
       mailbox_handle: mailboxHandle,
       message_id: message.id,
       session_id: sessionId,
-      operation_id:
-        again && !again.renew ? again.row.operation_id : mintAgentSessionOperationId(Date.now()),
-      minted_at_ms: again && !again.renew ? again.row.minted_at_ms : Date.now()
+      ...structuredMailOperation(again)
     }
     // Reserved before the send, with its delivered stamp, so a crash after it lands finds the card
     // instead of sending twice. Only the pass whose reservation lands sends.
