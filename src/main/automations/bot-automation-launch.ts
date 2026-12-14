@@ -170,10 +170,10 @@ export function createBotAutomationDispatcher(
   threads?: BotRunThreads,
   budget?: Parameters<typeof awaitAutomationRunBudget>[3]
 ): AutomationBotLauncher {
-  return async ({ automation, run, target }) => {
+  return async ({ automation, run, target, holdBudget }) => {
     // Before the watch and the prompt: a run the bot's budget lane holds begins nothing, and is
     // started in arrival order once admitted.
-    await awaitAutomationRunBudget(target.bot.id, automation, run, budget)
+    await awaitAutomationRunBudget(target.bot.id, automation, run, budget, holdBudget)
     const turns = await results.watch()
     const asker = run.event ? automationEventAsker(run.event, target.bot.members) : null
     const text =

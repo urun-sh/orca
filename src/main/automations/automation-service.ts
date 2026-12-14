@@ -48,6 +48,7 @@ import {
 } from './automation-trigger-runs'
 import { runDueAutomations } from './automation-due-runs'
 import { createAutomationCatchUpChains, type CatchUpChains } from './automation-catch-up-chain'
+import { resumeBudgetHeldRuns } from './dispatch/budget-held-run-resume'
 
 const DEFAULT_TICK_MS = 60 * 1000
 
@@ -135,8 +136,9 @@ export class AutomationService {
       void this.evaluateDueRuns()
       void this.runTerminalRetention?.sweep()
     }, this.tickMs)
-    // Settles unclaimed pending rows before catch-up could claim one again.
-    this.completionWatcher?.reconcileRetainedRuns(this.store.listAutomationRuns())
+    // Re-queues budget-held runs, then settles unclaimed pending rows before catch-up could claim one again.
+    const unresumed = resumeBudgetHeldRuns(this.triggerRunContext())
+    this.completionWatcher?.reconcileRetainedRuns(unresumed)
     reportAutomationScheduleDrift(this.store.listAutomations())
     if (this.availableLauncher()) {
       void this.evaluateDueRuns()

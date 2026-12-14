@@ -2,6 +2,7 @@ import type { Automation } from '../../../shared/automations/automation-definiti
 import type {
   AutomationDispatchResult,
   AutomationRun,
+  AutomationRunBudgetHold,
   AutomationRunOutputSnapshot,
   AutomationRunSetupSkippedReason
 } from '../../../shared/automations/history/automation-run'
@@ -37,6 +38,8 @@ export type AutomationMainLauncher<Target> = (request: {
   automation: Automation
   run: AutomationRun
   target: Target
+  /** Records (or with null clears) that the budget lane holds this run, durably. */
+  holdBudget?: (hold: AutomationRunBudgetHold | null) => Promise<void>
 }) => Promise<AutomationLaunch>
 
 export type AutomationLauncher = AutomationMainLauncher<AutomationRepoRunTarget>
