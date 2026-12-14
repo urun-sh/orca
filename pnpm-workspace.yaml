@@ -132,6 +132,8 @@ patchedDependencies:
   mermaid@11.17.2: config/patches/mermaid@11.17.2.patch
   serve-sim@0.1.47: config/patches/serve-sim@0.1.47.patch
   ssh2@1.17.0: config/patches/ssh2@1.17.0.patch
+  # TURN clients bind an OS-chosen port and delete their allocation on close; a reused 5-tuple stalls gathering ~6 s.
+  werift@0.29.3: config/patches/werift@0.29.3.patch
 permissions:
   agent-browser:
     skills: false
