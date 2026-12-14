@@ -76,8 +76,8 @@ export class BudgetAdmissionGate {
     return true
   }
 
-  /** Resolves once the lane admits `turn`; a cancelled wait leaves the queue and rejects. */
-  wait(turn: BudgetTurn, signal?: AbortSignal): Promise<void> {
+  /** Resolves once the lane admits `turn`; `onHold` gets why it was held. A cancelled wait rejects. */
+  wait(turn: BudgetTurn, signal?: AbortSignal, onHold?: (reason: string) => void): Promise<void> {
     if (signal?.aborted) {
       return Promise.reject(signal.reason)
     }
@@ -92,6 +92,7 @@ export class BudgetAdmissionGate {
       resolve()
       return promise
     }
+    onHold?.(this.holds.get(key)?.reason ?? '')
     signal?.addEventListener('abort', onAbort, { once: true })
     return promise.finally(() => signal?.removeEventListener('abort', onAbort))
   }

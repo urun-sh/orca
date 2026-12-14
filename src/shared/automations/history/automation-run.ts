@@ -16,6 +16,8 @@ export type AutomationRunStatus =
 
 export type AutomationRunTrigger = 'scheduled' | 'manual' | 'event'
 
+export type AutomationRunBudgetHold = { reason: string; heldAt: number }
+
 /** Statuses a run can never leave; only these are safe to evict from history. */
 /**
  * The time a run is listed under everywhere (list, detail, rail, run tables): its scheduled
@@ -161,6 +163,8 @@ export type AutomationRun = {
   eventKeys?: string[]
   /** Its event was a message the bot answered: the bot's conversation turn ran it, in that chat. */
   handledInTurn?: true
+  /** The budget lane holds this run before its agent starts; a restart re-queues it. */
+  budgetHold?: AutomationRunBudgetHold
   /** Setup was skipped: the new workspace's branch has different setup than the automation approved. */
   setupSkippedReason?: AutomationRunSetupSkippedReason
   /** The skipped setup content, so it can be reviewed and approved for later runs. Older hosts omit it. */
@@ -197,4 +201,6 @@ export type AutomationDispatchResult = Pick<AutomationRun, 'handledInTurn'> & {
   launchedAt?: number
   setupSkippedReason?: AutomationRunSetupSkippedReason
   setupSkippedContent?: SetupTrustMismatch
+  /** Sets the budget hold, or clears it with null; left out, it stays only while `dispatching`. */
+  budgetHold?: AutomationRunBudgetHold | null
 }
