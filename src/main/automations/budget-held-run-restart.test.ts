@@ -80,7 +80,7 @@ describe('a budget-held automation run across a restart', () => {
       span: () => {}
     })
     const dispatcher = createBotAutomationDispatcher(
-      { sendToChat } as never,
+      { sendToChat, inLiveCall: async () => false } as never,
       {
         watch: async () => ({ dispose: vi.fn(), next: () => new Promise<never>(() => {}) }),
         deliver: vi.fn(),
