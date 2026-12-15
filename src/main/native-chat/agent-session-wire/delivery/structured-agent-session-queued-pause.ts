@@ -147,7 +147,7 @@ export async function liftRestartHoldAfterUnstartedSend(
 /** At open: a chat whose last send was cancelled before its turn started re-drives its held cards.
  * That send may sit at an earlier fence than the one the chat reopened with. */
 export async function liftRestartHoldBehindUnstartedSend(
-  journal: Pick<AgentSessionJournal, 'write' | 'reads'>,
+  journal: StructuredAgentSessionHostSession['journal'],
   fence: number
 ): Promise<void> {
   const read = await journal.reads.input({
