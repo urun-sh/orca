@@ -9,7 +9,7 @@ import { FakeAcpChild } from '../process/testing/acp-scripted-connection.test-fi
 import { tick } from '../process/testing/acp-scripted-agent.test-support'
 import { acquireAcpStructuredSession } from '../session/acp-structured-acquire'
 import { AcpStructuredChildren } from '../session/children/acp-structured-child-lifecycle'
-import { ACP_STEER_CANCEL_TIMEOUT_MS } from './acp-structured-turns'
+import { ACP_STEER_CANCEL_TIMEOUT_MS } from './acp-steer-cancel'
 
 // A steer waits behind the running prompt until the agent answers its cancel. An agent that never
 // answers must not hold the chat's queued messages forever: past the bound the steer is refused as

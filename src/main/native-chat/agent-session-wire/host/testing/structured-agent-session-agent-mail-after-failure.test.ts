@@ -185,7 +185,7 @@ describe("another agent's mail queued before a restart", () => {
     expect(await rig.handoff(sent.queued!)).toBeUndefined()
     await rig.restartHostProcess()
     await eventually(async () =>
-      expect((await rig.handoff(sent.queued!))?.handedOverAt).toBeDefined()
+      expect((await rig.handoff(sent.queued!))?.queuedMessageId).toBe(sent.queued)
     )
     expect(await rig.handoff(followUp)).toBeUndefined()
   })
