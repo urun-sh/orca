@@ -28,7 +28,6 @@ async function handoverWithoutProviderStartAndWaitingCards() {
   return handover
 }
 
-
 it('keeps waiting cards behind a handover with no provider start before the 5 minute bound', async () => {
   const handover = await handoverWithoutProviderStartAndWaitingCards()
   await vi.advanceTimersByTimeAsync(HANDOVER_START_TIMEOUT_MS - 1_000)
