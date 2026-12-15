@@ -50,7 +50,7 @@ async function mailDuringTurn(lane: AcpTimelineTranslator): Promise<void> {
   }
   rig = await createQueuedMessageTestRig({
     hostDeps: { agents },
-    mailJoinsOpenTurn: () => lane.awaitsOnlyBackgroundWork()
+    mailJoinsOpenTurn: () => lane.ownership.awaitsOnlyBackgroundWork
   })
   await rig.settleAccepted(await rig.workingSend(), 'first')
   rig

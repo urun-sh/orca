@@ -81,15 +81,16 @@ async function openOmpChat() {
     }
     await tick()
   }
-  return { agent, turns, prompts, send, replay }
+  const idle = () => session.lane.translator.ownership.awaitsOnlyBackgroundWork
+  return { agent, prompts, send, replay, idle }
 }
 
 it('steers into a prompt held only for a background job by cancelling that wait', async () => {
-  const { agent, turns, prompts, send, replay } = await openOmpChat()
+  const { agent, prompts, send, replay, idle } = await openOmpChat()
   send('working')
   await tick()
   await replay(OMP_REPLY_ENDED_WITH_JOB_RUNNING)
-  expect(turns.awaitsOnlyBackgroundWork).toBe(true)
+  expect(idle()).toBe(true)
 
   send('status mail')
   await tick()
@@ -105,7 +106,7 @@ it('keeps the turn while a call runs or the agent writes again after its reply e
   running.send('working')
   await tick()
   await running.replay([OMP_BASH_STARTED, OMP_REPLY_END])
-  expect(running.turns.awaitsOnlyBackgroundWork).toBe(false)
+  expect(running.idle()).toBe(false)
 
   const resumed = await openOmpChat()
   resumed.send('working')
@@ -114,5 +115,5 @@ it('keeps the turn while a call runs or the agent writes again after its reply e
   await resumed.replay([
     { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'bg_31 finished' } }
   ])
-  expect(resumed.turns.awaitsOnlyBackgroundWork).toBe(false)
+  expect(resumed.idle()).toBe(false)
 })
