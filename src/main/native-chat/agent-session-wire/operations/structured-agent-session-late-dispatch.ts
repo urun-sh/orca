@@ -5,6 +5,7 @@ import type { JournalLateDispatchInput } from '../../agent-session-journal/journ
 import type { StructuredAgentSessionMutationContext } from './structured-agent-session-mutation-context'
 import { structuredAgentSessionConversationFence } from '../host/structured-agent-session-provider-child'
 import { whileStructuredAgentSessionHandingOver } from '../delivery/structured-agent-session-handing-over'
+import { liftRestartHoldAfterUnstartedSend } from '../delivery/structured-agent-session-queued-pause'
 
 /** Never resend unknown outcomes. Explicit unrun proof requeues cards; direct sends retain refusal. */
 export async function settleStructuredAgentSessionLateDispatch(
@@ -66,6 +67,9 @@ export async function settleStructuredAgentSessionLateDispatch(
         // Earlier provider facts take their writer position before this receipt.
         context.sealEventSink(input.sessionId)
         await session.journal.settleLateDispatch(settlement)
+        if (settlement.state === 'rejected') {
+          await liftRestartHoldAfterUnstartedSend(session.journal, fence, settlement.rejection)
+        }
       }
     )
   } catch (error) {

@@ -32,6 +32,7 @@ import {
   beginStructuredAgentSessionHandover,
   whileStructuredAgentSessionHandingOver
 } from './structured-agent-session-handing-over'
+import { liftRestartHoldAfterUnstartedSend } from './structured-agent-session-queued-pause'
 
 /** One input operation runs provider work outside ordering and commits its result inside it. */
 export type StructuredAgentSessionPendingHandover = {
@@ -210,6 +211,9 @@ export async function beginSubmissionHandover(
               clientMessageId,
               outcome
             )
+          }
+          if (outcome?.state === 'rejected' && !closing) {
+            await liftRestartHoldAfterUnstartedSend(ctx.journal, ctx.fence, outcome.rejection)
           }
           if (unwritten && closing) {
             await (closing && ctx.holdClosedInput
