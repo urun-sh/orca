@@ -179,7 +179,11 @@ function heldSince(
 const pauseMembership = new WeakMap<DerivedQueuePause, ReadonlySet<string>>()
 
 function queuedBefore(pause: DerivedQueuePause, card: QueueCard): boolean {
-  if ((pause.reason === 'stopped' || pause.mailRuns) && orchestrationMailNotice(card.body?.from)) {
+  // Other agents' mail is unattended, so a restart does not hold it either.
+  if (
+    (pause.reason === 'stopped' || pause.reason === 'restarted' || pause.mailRuns) &&
+    orchestrationMailNotice(card.body?.from)
+  ) {
     return false
   }
   if (pause.messageIds) {
