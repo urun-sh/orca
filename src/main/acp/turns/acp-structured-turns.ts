@@ -62,16 +62,6 @@ export class AcpStructuredTurns {
     return this.steers.length > 0 || this.preparingSteers > 0
   }
 
-  /** A steer's cancel here interrupts nothing: the reply ended and only background work holds the prompt. */
-  get awaitsOnlyBackgroundWork(): boolean {
-    return (
-      this.active !== null &&
-      !this.ended &&
-      this.stopAt === null &&
-      this.deps.lane.translator.awaitsOnlyBackgroundWork()
-    )
-  }
-
   get withdrawalEpoch(): number {
     return this.withdrawals
   }
