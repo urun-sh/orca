@@ -175,3 +175,18 @@ describe("another agent's mail after a failed turn", () => {
     expect(await rig.handoff(followUp)).toBeUndefined()
   })
 })
+
+describe("another agent's mail queued before a restart", () => {
+  it('runs once the chat reopens while the person’s follow-up stays held', async () => {
+    rig = await createQueuedMessageTestRig()
+    const { followUp } = await personQueued()
+    const sent = await mail()
+    expect(sent.queued).toBeDefined()
+    expect(await rig.handoff(sent.queued!)).toBeUndefined()
+    await rig.restartHostProcess()
+    await eventually(async () =>
+      expect((await rig.handoff(sent.queued!))?.handedOverAt).toBeDefined()
+    )
+    expect(await rig.handoff(followUp)).toBeUndefined()
+  })
+})

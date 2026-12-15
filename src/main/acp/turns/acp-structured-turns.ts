@@ -1,5 +1,5 @@
 import type { AcpStructuredTurnsDeps } from './acp-turn-dispatch-contract'
-// Steers wait for the active prompt to answer cancellation; agent-initiated turns accept sends directly.
+// Steers wait for the active prompt to answer cancellation, up to a bound; agent-initiated turns accept sends directly.
 
 import {
   agentSessionFailureFact,
@@ -21,6 +21,9 @@ import type { ContentBlock } from '../generated/acp-protocol.generated'
 
 type Send = { clientMessageId: string; prompt: ContentBlock[]; requestedAt: number }
 
+/** An agent that leaves a steer's cancel unanswered this long is hung: its held steers never ran. */
+export const ACP_STEER_CANCEL_TIMEOUT_MS = 5 * 60_000
+
 export class AcpStructuredTurns {
   private active: Send | null = null
   // One cancel per prompt; failed writes allow a later steer to retry.
@@ -34,6 +37,7 @@ export class AcpStructuredTurns {
   private preparingSteers = 0
   // Counts Stops: finish() clears stopAt before a preparing steer can see it.
   private withdrawals = 0
+  private steerTimeout: ReturnType<typeof setTimeout> | null = null
 
   constructor(private readonly deps: AcpStructuredTurnsDeps) {}
 
@@ -188,6 +192,7 @@ export class AcpStructuredTurns {
 
   private withdrawSteers(): boolean {
     this.withdrawals += 1
+    this.clearSteerTimeout()
     const withdrawn = this.steers.splice(0)
     for (const send of withdrawn) {
       this.reject(
@@ -201,6 +206,7 @@ export class AcpStructuredTurns {
   /** Teardown rejects held steers; an unconfirmed active send remains unknown. */
   end(reason: string, cause?: Error): void {
     this.ended = true
+    this.clearSteerTimeout()
     for (const send of this.steers.splice(0)) {
       this.reject(send.clientMessageId, agentSessionFailureFact('providerExited'))
     }
@@ -299,6 +305,7 @@ export class AcpStructuredTurns {
     if (this.active === send) {
       this.active = null
       this.stopAt = null
+      this.clearSteerTimeout()
     }
     if (this.steerCancelled === send) {
       this.steerCancelled = null
@@ -311,13 +318,20 @@ export class AcpStructuredTurns {
     }
   }
 
-  /** Steering waits indefinitely for cancellation; Stop can still end the child. */
+  /** Steering waits for cancellation up to the bound, then retires the hung child; Stop can end it sooner. */
   private cancelForSteer(): void {
     const send = this.active
     if (!send) {
       return
     }
     this.deps.withdrawRequests()
+    if (this.holdsSteers && this.steerTimeout === null) {
+      this.steerTimeout = setTimeout(
+        () => this.steerCancelTimedOut(send),
+        ACP_STEER_CANCEL_TIMEOUT_MS
+      )
+      this.steerTimeout.unref?.()
+    }
     if (this.steerCancelled === send) {
       return
     }
@@ -328,6 +342,28 @@ export class AcpStructuredTurns {
         this.steerCancelled = null
       }
     })
+  }
+
+  /** Held steers never reached the agent, so their cards wait again for the replacement child. */
+  private steerCancelTimedOut(send: Send): void {
+    this.steerTimeout = null
+    if (this.active !== send || this.ended || !this.holdsSteers) {
+      return
+    }
+    this.withdrawSteers()
+    this.ended = true
+    this.deps.sessionLost(
+      new Error(
+        `${this.deps.agentName} did not answer a cancel within ${ACP_STEER_CANCEL_TIMEOUT_MS / 60_000} minutes`
+      )
+    )
+  }
+
+  private clearSteerTimeout(): void {
+    if (this.steerTimeout !== null) {
+      clearTimeout(this.steerTimeout)
+      this.steerTimeout = null
+    }
   }
 
   private notifyIdle(): void {
