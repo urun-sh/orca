@@ -81,7 +81,8 @@ async function openOmpChat() {
     }
     await tick()
   }
-  const idle = () => session.lane.translator.ownership.awaitsOnlyBackgroundWork
+  const lane = session.lane!
+  const idle = () => lane.translator.ownership.awaitsOnlyBackgroundWork
   return { agent, prompts, send, replay, idle }
 }
 
