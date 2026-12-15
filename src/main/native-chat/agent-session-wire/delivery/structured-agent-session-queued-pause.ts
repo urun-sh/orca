@@ -130,3 +130,39 @@ export async function liftStructuredQueueRestartHold(
 ): Promise<void> {
   await journal.write({ kind: 'queue-resume', fence, onlyRestarted: true })
 }
+
+/** The provider cancelled this send before its turn started, so nothing ran: like an accepted turn,
+ * it ends the restart hold and the cards behind it run. The hold covers only the person's own
+ * cards, since mail already passes it. */
+export async function liftRestartHoldAfterUnstartedSend(
+  journal: Pick<AgentSessionJournal, 'write'>,
+  fence: number,
+  rejection: { kind: string } | undefined
+): Promise<void> {
+  if (rejection?.kind === 'cancelled') {
+    await liftStructuredQueueRestartHold(journal, fence)
+  }
+}
+
+/** At open: a chat whose last send was cancelled before its turn started re-drives its held cards.
+ * That send may sit at an earlier fence than the one the chat reopened with. */
+export async function liftRestartHoldBehindUnstartedSend(
+  journal: Pick<AgentSessionJournal, 'write' | 'reads'>,
+  fence: number
+): Promise<void> {
+  const read = await journal.reads.input({
+    kind: 'batch',
+    reads: Array.from({ length: fence }, (_, i) => ({
+      kind: 'latest-submission' as const,
+      fence: fence - i
+    }))
+  })
+  for (const result of read.results) {
+    if (result.kind === 'latest-submission' && result.submission) {
+      if (result.submission.dispatchState === 'rejected') {
+        await liftRestartHoldAfterUnstartedSend(journal, fence, result.submission.rejection)
+      }
+      return
+    }
+  }
+}
