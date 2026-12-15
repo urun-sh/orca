@@ -21,6 +21,8 @@ import { cancelConnectorConnectsForAccountChange } from './connector-connect'
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { readDispatchWorkers } from '../runtime/rpc/methods/orchestration/worker/session-workers-method'
 import { handleThreadMute, type ThreadMuteDeps } from './connector-thread-mute'
+import { createAskThreadWake, rootTextOf } from './connector-ask-thread-wake'
+import { postConnectorAction } from './connector-actions'
 import { threadMuteSaves, threadMuteSaving } from './connector-thread-mute-saves'
 import { readThreadMute } from '../external-conversations/external-conversation-link-writes'
 import type { ExternalConversationLinkStore } from '../external-conversations/external-conversation-links'
@@ -198,6 +200,20 @@ function threadMuteDeps(runtime: OrcaRuntimeService, store: ConnectorCloudStore)
     // Not known yet (no client runs): keep muting; only a cloud known to lack it lets replies on.
     mentionsKnown: () =>
       runtime.getConnectorCloud()?.cloudFeatures()?.has(CONNECTOR_CLOUD_MENTIONED_FEATURE) ?? true,
+    askWake: createAskThreadWake({
+      readRoot: async (botId, conversation, rootRef, signal) => {
+        const cloud = runtime.getConnectorCloud()
+        if (!cloud) {
+          return null
+        }
+        const answer = await postConnectorAction(
+          cloud,
+          { botId, verb: 'read', ref: rootRef, args: {}, conversation },
+          signal
+        )
+        return answer.ok && answer.value.ok ? rootTextOf(answer.value.result, rootRef) : null
+      }
+    }),
     queued: (key, work) =>
       runtime.getExternalConversationSeam()?.queued(key, work) ??
       Promise.resolve(work?.()).then(() => undefined)

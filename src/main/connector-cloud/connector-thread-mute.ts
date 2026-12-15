@@ -6,6 +6,7 @@ import type {
   ConnectorDelivery,
   ConnectorDeliveryResult
 } from '../../shared/connectors/connector-cloud-contract'
+import type { AskThreadWake } from './connector-ask-thread-wake'
 import type { SendDelivery } from './connector-deliveries'
 import { ThreadMuteUnconfirmedError } from './connector-thread-mute-saves'
 import { refused, type Delivery } from '../external-conversations/external-conversation-types'
@@ -81,6 +82,8 @@ export type ThreadMuteDeps = {
   /** Whether the cloud marks a reply that @mentions the bot. Without it nothing could bring the bot
    *  back, so a muted thread's replies go on as if it weren't. */
   mentionsKnown?: () => boolean
+  /** An ask thread's rule for which replies wake the bot; absent: only the mute decides. */
+  askWake?: AskThreadWake
 }
 
 const ACCEPTED = { outcome: 'accepted' } as const
@@ -127,7 +130,16 @@ export function handleThreadMute(
   if (thread === 'not_bot') {
     return null
   }
-  // No link yet (a start in the same poll is still writing it), or not muted: it goes on at once.
+  // No link yet (a start in the same poll is still writing it): it goes on at once.
+  if (thread && !thread.muted && asksWake(deps, delivery)) {
+    return {
+      decided: hold(
+        deps,
+        id,
+        inPlace(deps, delivery, record, async () => false)
+      )
+    }
+  }
   const applied = thread?.muted && mutes(deps, delivery) ? applyStep(deps, delivery, record) : null
   return applied && { decided: hold(deps, id, applied.decided) }
 }
@@ -167,14 +179,30 @@ async function decideNow(
   record: RecordHandled
 ): Promise<Decided> {
   const linked = deps.read(delivery.conversation)
-  const applied =
-    linked &&
-    linked !== 'not_bot' &&
-    linked.muted &&
-    mutes(deps, delivery) &&
-    applyStep(deps, delivery, record, 'in_place')
-  return applied ? await applied.decided : 'send'
+  if (!linked || linked === 'not_bot') {
+    return 'send'
+  }
+  if (linked.muted) {
+    const applied = mutes(deps, delivery) && applyStep(deps, delivery, record, 'in_place')
+    return applied ? await applied.decided : 'send'
+  }
+  // A reply an ask thread's rule doesn't wake the bot for is taken without a turn, as a muted one is.
+  if (
+    asksWake(deps, delivery) &&
+    !(await deps.askWake?.wakes(delivery.conversation, linked.botId, delivery.asker))
+  ) {
+    return await record(async () => ACCEPTED)
+  }
+  return 'send'
 }
+
+/** A reply only an ask thread's rule can silence: no mention of the bot, and a cloud that marks them. */
+const asksWake = (deps: ThreadMuteDeps, delivery: SendDelivery): boolean =>
+  deps.askWake?.mayGate(delivery.conversation) === true &&
+  deps.mentionsKnown?.() !== false &&
+  !delivery.resume &&
+  !delivery.mentioned &&
+  !delivery.bareMention
 
 // A cloud known not to mark mentions lets every reply through; a bare @mention it still names
 // brings the bot back for good, so the mute isn't restored once the cloud marks mentions again.
