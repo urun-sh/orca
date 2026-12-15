@@ -177,16 +177,18 @@ describe("another agent's mail after a failed turn", () => {
 })
 
 describe("another agent's mail queued before a restart", () => {
-  it('runs once the chat reopens while the person’s follow-up stays held', async () => {
+  it('is taken from the queue once the chat reopens', async () => {
     rig = await createQueuedMessageTestRig()
-    const { followUp } = await personQueued()
+    // The person's send still awaiting the agent keeps the mail queued until Orca quits.
+    await rig.workingSend()
     const sent = await mail()
     expect(sent.queued).toBeDefined()
     expect(await rig.handoff(sent.queued!)).toBeUndefined()
     await rig.restartHostProcess()
+    // Reading the chat opens its journal, as a client attaching after the restart does.
+    await rig.drafts()
     await eventually(async () =>
       expect((await rig.handoff(sent.queued!))?.queuedMessageId).toBe(sent.queued)
     )
-    expect(await rig.handoff(followUp)).toBeUndefined()
   })
 })

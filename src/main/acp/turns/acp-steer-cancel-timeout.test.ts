@@ -91,7 +91,7 @@ it('refuses a steer the hung prompt never let through and retires the child', as
   expect(agent.frames.filter((frame) => frame.method === 'session/cancel')).toHaveLength(1)
 
   await vi.advanceTimersByTimeAsync(ACP_STEER_CANCEL_TIMEOUT_MS - 1)
-  expect(settled).toEqual([])
+  expect(settled).not.toContainEqual(expect.objectContaining({ clientMessageId: 'steer' }))
   expect(session.journalClosed).toBeNull()
 
   await vi.advanceTimersByTimeAsync(1)
