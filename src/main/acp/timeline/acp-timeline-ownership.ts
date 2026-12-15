@@ -17,7 +17,12 @@ export class AcpTimelineOwnership {
   }
 
   /** `owner` keeps message chunks; output after the dialect's reply-end mark reopens `turn`'s reply. */
-  observe(owner: string | undefined, turn: string | undefined, update: SessionUpdate | undefined, opens: boolean): void {
+  observe(
+    owner: string | undefined,
+    turn: string | undefined,
+    update: SessionUpdate | undefined,
+    opens: boolean
+  ): void {
     this.messages.observe(owner, update)
     if (opens) {
       this.replyEnded = undefined
