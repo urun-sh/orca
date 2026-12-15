@@ -32,6 +32,7 @@ import {
   beginStructuredAgentSessionHandover,
   whileStructuredAgentSessionHandingOver
 } from './structured-agent-session-handing-over'
+import { liftRestartHoldAfterUnstartedSend } from './structured-agent-session-queued-pause'
 
 /** A handover still unadmitted after this long is cancelled before start so queued cards drain. */
 const HANDOVER_START_TIMEOUT_MS = 5 * 60_000
@@ -213,6 +214,9 @@ export async function beginSubmissionHandover(
               clientMessageId,
               outcome
             )
+          }
+          if (outcome?.state === 'rejected' && !closing) {
+            await liftRestartHoldAfterUnstartedSend(ctx.journal, ctx.fence, outcome.rejection)
           }
           if (unwritten && closing) {
             await (closing && ctx.holdClosedInput
