@@ -16,6 +16,7 @@ export const COMPAT_FOLDERS = [
     importers: [
       'src/main/runtime/session-tabs/layout/main-layout-session-tab-move.ts',
       'src/main/runtime/terminal/launch/mobile-terminal-chat-fork-create.ts',
+      'src/main/runtime/terminal/surface/saved-session-tabs-by-partition.ts',
       'src/main/runtime/terminal/surface/terminal-surface-index.ts'
     ]
   },
