@@ -34,6 +34,9 @@ import {
 } from './structured-agent-session-handing-over'
 import { liftRestartHoldAfterUnstartedSend } from './structured-agent-session-queued-pause'
 
+/** A handover still unadmitted after this long is cancelled before start so queued cards drain. */
+const HANDOVER_START_TIMEOUT_MS = 5 * 60_000
+
 /** One input operation runs provider work outside ordering and commits its result inside it. */
 export type StructuredAgentSessionPendingHandover = {
   run: (commit: (resolve: () => Promise<void>) => Promise<void>) => Promise<void>
@@ -252,25 +255,35 @@ async function dispatchSafely(
   signal?: AbortSignal
 ): Promise<AgentSessionDispatchOutcome> {
   const { admitFreshInput } = ctx
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const { promise: startExpired, reject: expireStart } = Promise.withResolvers<never>()
+  timer = setTimeout(
+    () => expireStart(new StructuredAgentSessionInputNotAdmitted(cancelledDispatch(queued))),
+    HANDOVER_START_TIMEOUT_MS
+  )
+  timer.unref?.()
   try {
-    const outcome = await ctx.adapter.dispatch({
-      sessionId: ctx.sessionId,
-      clientMessageId,
-      body,
-      ...(executionOptions ? { executionOptions } : {}),
-      ...(signal ? { signal } : {}),
-      ...(admitFreshInput
-        ? {
-            admitFreshInput: (enqueue, _signal, kind) =>
-              admitFreshInput(enqueue, signal, prepare, kind)
-          }
-        : {}),
-      isCurrent,
-      fence: ctx.fence,
-      requestedAt,
-      onInputPreparation: ctx.recordRanOptions?.prepareInput,
-      onExecutionSnapshot: ctx.recordRanOptions?.checkpoint
-    })
+    const outcome = await Promise.race([
+      ctx.adapter.dispatch({
+        sessionId: ctx.sessionId,
+        clientMessageId,
+        body,
+        ...(executionOptions ? { executionOptions } : {}),
+        ...(signal ? { signal } : {}),
+        ...(admitFreshInput
+          ? {
+              admitFreshInput: (enqueue, _signal, kind) =>
+                admitFreshInput(enqueue, signal, prepare, kind)
+            }
+          : {}),
+        isCurrent,
+        fence: ctx.fence,
+        requestedAt,
+        onInputPreparation: ctx.recordRanOptions?.prepareInput,
+        onExecutionSnapshot: ctx.recordRanOptions?.checkpoint
+      }),
+      startExpired
+    ])
     return outcome
   } catch (error) {
     if (error instanceof StructuredAgentSessionInputNotAdmitted) {
@@ -291,6 +304,8 @@ async function dispatchSafely(
       }
     }
     return { state: 'unknown', reason: error instanceof Error ? error.message : String(error) }
+  } finally {
+    clearTimeout(timer)
   }
 }
 
