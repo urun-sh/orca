@@ -250,6 +250,15 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
     return session ? childState.isAcpReadySession(session) && session.turns.running : false
   }
 
+  mailJoinsOpenTurn = (sessionId: string, fence: number): boolean => {
+    const session = this.children.sessions.get(sessionId)
+    return (
+      childState.isAcpReadySession(session) &&
+      session.fence === fence &&
+      session.turns.awaitsOnlyBackgroundWork
+    )
+  }
+
   confirmIdle: NonNullable<SessionAdapter['confirmIdle']> = (sessionId, options) => {
     const session = this.children.sessions.get(sessionId)
     if (session?.spec.agent !== 'omp' || session.connection.exited) {

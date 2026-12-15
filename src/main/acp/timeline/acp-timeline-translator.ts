@@ -55,6 +55,7 @@ export class AcpTimelineTranslator {
   private readonly threadGoal = new AcpThreadGoalTimeline()
   protected activeTurn?: string
   private readonly agentTurns: AcpAgentTurns
+  private replyEnded?: string
 
   constructor(private readonly options: AcpTimelineTranslatorOptions) {
     this.ownership = new AcpTimelineOwnership()
@@ -102,6 +103,17 @@ export class AcpTimelineTranslator {
   }
 
   isSyntheticBackgroundTask = (taskId: string): boolean => this.ownership.tools.backgrounds(taskId)
+
+  /** The prompt's reply ended and no call runs: only background work holds it open. */
+  awaitsOnlyBackgroundWork(): boolean {
+    const turn = this.prompts.current?.turn
+    return (
+      turn !== undefined &&
+      !turn.startsWith('compact:') &&
+      this.replyEnded === turn &&
+      !this.ownership.tools.running(turn)
+    )
+  }
 
   agentTurnCalls = (): 'none' | 'running' | null => this.agentTurns.calls(this.activeTurn)
 
@@ -218,6 +230,11 @@ export class AcpTimelineTranslator {
     const settledCommand =
       owner.turn?.startsWith('compact:') === true && this.prompts.current?.turn !== owner.turn
     const turn = this.prompts.compacting(owner.turn) || settledCommand ? undefined : owner.turn
+    if (opens) {
+      this.replyEnded = undefined
+    } else if (turn !== undefined && update && this.dialect.replyEnd?.(update)) {
+      this.replyEnded = turn
+    }
     const drop = this.ownership.messages.rejection(update, owner, this.options.sessionId, turn)
     if (drop) {
       this.ownership.messages.observe(owner.turn, update)
