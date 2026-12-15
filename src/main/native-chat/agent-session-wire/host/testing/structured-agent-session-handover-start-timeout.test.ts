@@ -19,7 +19,7 @@ function dispatchedTexts(): string {
 
 /** The first dispatch never starts a provider turn; cards queued behind it wait. */
 async function handoverWithoutProviderStartAndWaitingCards() {
-  rig = await createQueuedMessageTestRig({ restartable: false })
+  rig = await createQueuedMessageTestRig()
   rig.dispatch.mockImplementationOnce(() => new Promise(() => {}))
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const handover = await rig.workingSend()
