@@ -149,6 +149,8 @@ export const OMP_ACP_DIALECT: AcpDialect = {
   clientCapabilities: { elicitation: { form: {} } },
   normalizeToolUpdate,
   compactionReply,
+  // At agent_end OMP sends usage_update, then holds the prompt until its background jobs report.
+  replyEnd: (update) => update.sessionUpdate === 'usage_update',
   modelCommand: {
     // #setModelById (acp-agent.ts) takes listed provider/id values only.
     refusedByOption: (error) => errorDetails(error)?.startsWith('Unknown ACP model: ') === true,

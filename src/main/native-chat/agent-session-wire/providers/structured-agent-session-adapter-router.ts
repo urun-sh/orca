@@ -149,6 +149,9 @@ export class StructuredAgentSessionAdapterRouter implements Adapter {
   holdsDispatch = (sessionId: string): boolean =>
     this.liveOwnerOrNull(sessionId)?.holdsDispatch?.(sessionId) ?? false
 
+  mailJoinsOpenTurn = (sessionId: string, fence: number): boolean =>
+    this.liveOwnerOrNull(sessionId)?.mailJoinsOpenTurn?.(sessionId, fence) === true
+
   confirmIdle: NonNullable<Adapter['confirmIdle']> = (id, options) =>
     this.liveOwnerOrNull(id)?.confirmIdle?.(id, options)
 

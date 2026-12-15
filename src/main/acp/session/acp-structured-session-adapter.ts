@@ -250,6 +250,19 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
     return session ? childState.isAcpReadySession(session) && session.turns.running : false
   }
 
+  /** One mail at a time: later mail waits until the held steer starts its prompt. */
+  mailJoinsOpenTurn = (sessionId: string, fence: number): boolean => {
+    const session = this.children.sessions.get(sessionId)
+    return (
+      childState.isAcpReadySession(session) &&
+      session.fence === fence &&
+      session.turns.running &&
+      session.turns.acceptsRequests &&
+      !session.turns.holdsSteers &&
+      session.lane.translator.ownership.awaitsOnlyBackgroundWork
+    )
+  }
+
   confirmIdle: NonNullable<SessionAdapter['confirmIdle']> = (sessionId, options) => {
     const session = this.children.sessions.get(sessionId)
     if (session?.spec.agent !== 'omp' || session.connection.exited) {

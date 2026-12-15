@@ -271,6 +271,9 @@ export type StructuredAgentSessionAdapter = AdapterControls & {
   }): Promise<{ ok: true } | { ok: false; rejected: string }>
   /** Derive unanswered retained work from the live child; false without one. */
   holdsDispatch?(sessionId: string): boolean
+  /** The live child's open turn takes other agents' mail without cutting work short: the agent
+   *  ended its reply and holds the turn only for background work. */
+  mailJoinsOpenTurn?(sessionId: string, fence: number): boolean
   /** Fresh answer before an idle stop: provider-declared work keeps the child; undefined has none to ask.
    *  `processTree` lets an agent that cannot declare its work answer from its process tree. */
   confirmIdle?(
