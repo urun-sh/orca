@@ -206,10 +206,11 @@ export function botChatSessions(deps: BotChatDependencies) {
     sessionId: string,
     text: string,
     run?: BotRunFields,
-    from?: BotChatSender
+    from?: BotChatSender,
+    delivery?: AgentTurnDelivery
   ): Promise<Delivered> =>
     deliverUnderLock(botId, async (host, _bot, admitting) =>
-      deliver(host, admitting, botId, sessionId, text, from, run)
+      deliver(host, admitting, botId, sessionId, text, from, run, delivery)
     )
 
   return { ensure, reset, withChat, sendToChat: send, sendToSession }

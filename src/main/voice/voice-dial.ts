@@ -1,5 +1,5 @@
-// Getting a bot onto a call: ask its chat to run the urun-live bridge, wait for the bridge to join and
-// its live session to start, and restart an idle agent once when its extension fails the start.
+// Getting a bot onto a call: ask a chat of the bot to run the urun-live bridge, wait for the bridge to
+// join and its live session to start, and restart an idle agent once when its extension fails the start.
 import type { RawData, WebSocket } from 'ws'
 import { parseBridgeFrame } from './voice-call-liveness'
 import type { VoiceBridges } from './voice-bridge'
@@ -7,14 +7,14 @@ import { holdCallHost } from './voice-call-hosts'
 
 export type VoiceDialDeps = {
   bridges: VoiceBridges
-  /** Asks the bot's chat to run `/urun-live bridge <url> <by>`; resolves with that chat's session id,
-   *  rejects when the chat refuses. */
+  /** Asks a chat of the bot to run `/urun-live bridge <url> <by>`; resolves with that chat's session
+   *  id once its agent has the command, rejects when the chat refuses. */
   startBridge: (botId: string, url: string, by: string) => Promise<string>
-  /** Types `/computer on|off` into the bot's chat; rejects when the chat refuses. */
-  setComputer: (botId: string, on: boolean) => Promise<void>
-  /** Stops the bot chat's agent unless it is mid-turn, so the next bridge command starts one with
-   *  the extensions on disk now; false when it was left running. */
-  restartAgent: (botId: string) => Promise<boolean>
+  /** Types `/computer on|off` into the chat running the call; rejects when the chat refuses. */
+  setComputer: (botId: string, sessionId: string, on: boolean) => Promise<void>
+  /** Stops the agent of the chat that took the bridge unless it is mid-turn, so the next bridge
+   *  command starts one with the extensions on disk now; false when it was left running. */
+  restartAgent: (sessionId: string) => Promise<boolean>
 }
 
 /** Whoever waits for the bot: a caller's socket, or a warm call no one has picked up yet. */
@@ -108,7 +108,9 @@ export async function dialBot(
   dialer: VoiceDialer
 ): Promise<VoiceDialResult> {
   const { bot, by, port, label } = call
-  const join = async (): Promise<{ peer: WebSocket } | { failed: string; retry: boolean }> => {
+  // A failure after the chat took the command names that chat, whose agent a retry restarts.
+  type Joined = { peer: WebSocket } | { failed: string; host?: string }
+  const join = async (): Promise<Joined> => {
     const bridge = deps.bridges.mint()
     const off = dialer.onGone(bridge.cancel)
     let host: string
@@ -117,29 +119,31 @@ export async function dialBot(
     } catch (error) {
       bridge.cancel()
       off()
-      return { failed: error instanceof Error ? error.message : String(error), retry: false }
+      return { failed: error instanceof Error ? error.message : String(error) }
     }
+    // The 30 s start now: until the chat handed its agent the command, it may wait behind a turn.
+    bridge.arm()
     dialer.status(`waiting for ${bot.name} to join`)
     const peer = await bridge.paired
     off()
     if (!peer) {
-      return { failed: `${bot.name} did not join the call within 30 s`, retry: true }
+      return { failed: `${bot.name} did not join the call within 30 s`, host }
     }
     holdCallHost(host, peer)
     watchComputer(peer, (on) => {
-      deps.setComputer(bot.id, on).catch((error: unknown) => {
+      deps.setComputer(bot.id, host, on).catch((error: unknown) => {
         const state = on ? 'on' : 'off'
         console.warn(`[voice] ${label}: could not turn computer use ${state}: ${String(error)}`)
       })
     })
     const failed = await liveStarted(peer, dialer)
-    return failed === null ? { peer } : { failed, retry: true }
+    return failed === null ? { peer } : { failed, host }
   }
   dialer.status(`calling ${bot.name}…`)
   let joined = await join()
   // An agent launched before urun-live changed runs the old extension; a fresh one loads the new.
-  if ('failed' in joined && joined.retry && !dialer.gone()) {
-    if (!(await deps.restartAgent(bot.id))) {
+  if ('failed' in joined && joined.host !== undefined && !dialer.gone()) {
+    if (!(await deps.restartAgent(joined.host))) {
       return { failed: `${joined.failed}; ${bot.name} is mid-turn, so its agent was not restarted` }
     }
     console.warn(`[voice] ${label}: ${joined.failed}; restarted the agent`)
