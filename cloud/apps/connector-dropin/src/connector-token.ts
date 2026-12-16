@@ -9,7 +9,7 @@ const ClaimsSchema = z.object({
 
 export type ConnectorTokenCheck =
   | { ok: true; account: string; machine: string }
-  | { ok: false; code: string }
+  | { ok: false; code: string; account?: string }
 
 export type ConnectorTokenVerifier = (token: string) => Promise<ConnectorTokenCheck>
 
@@ -30,9 +30,10 @@ export function createConnectorTokenVerifier(options: {
         ...(options.audience ? { audience: options.audience } : {})
       })
       const claims = ClaimsSchema.parse(payload)
-      // A valid token for any other Orca account is still not ours to serve.
+      // A valid token for any other Orca account is still not ours to serve; its sub is logged so
+      // the owner's account id can be read off the first refusal at cutover.
       if (!allowed.has(claims.sub)) {
-        return { ok: false, code: 'account' }
+        return { ok: false, code: 'account', account: claims.sub }
       }
       return { ok: true, account: claims.sub, machine: `${claims.sub}:${claims.mid}` }
     } catch (error) {

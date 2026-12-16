@@ -55,9 +55,9 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): Hono<Env> {
       return c.json({ error: 'request_too_large' }, 413)
     }
     const token = /^Bearer (\S+)$/.exec(c.req.header('authorization') ?? '')?.[1]
-    const checked = token ? await verify(token) : { ok: false as const, code: 'missing' }
+    const checked = token ? await verify(token) : { ok: false as const, code: 'missing', account: undefined }
     if (!checked.ok) {
-      console.warn(JSON.stringify({ event: 'token_refused', code: checked.code, path: c.req.path }))
+      console.warn(JSON.stringify({ event: 'token_refused', code: checked.code, account: checked.account, path: c.req.path }))
       return c.json({ error: 'invalid_token' }, 401)
     }
     c.set('machine', { account: checked.account, machine: checked.machine })

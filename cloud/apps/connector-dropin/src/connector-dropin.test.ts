@@ -150,6 +150,6 @@ describe('connector drop-in', () => {
     const sign = (sub: string) =>
       new SignJWT({ mid: 'machine-1' }).setProtectedHeader({ alg: 'ES256', kid: 'k1' }).setSubject(sub).setExpirationTime('5m').sign(privateKey)
     expect(await verify(await sign('acct'))).toEqual({ ok: true, account: 'acct', machine: 'acct:machine-1' })
-    expect(await verify(await sign('someone-else'))).toEqual({ ok: false, code: 'account' })
+    expect(await verify(await sign('someone-else'))).toEqual({ ok: false, code: 'account', account: 'someone-else' })
   })
 })
