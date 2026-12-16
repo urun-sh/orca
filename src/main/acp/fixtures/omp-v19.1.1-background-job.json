@@ -1,0 +1,592 @@
+{
+  "repliedWithJobRunning": [
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_K5i9Wo25hGBxHZ1AmySNMKHT|fc_tmp_ot16k6paeno",
+      "name": "bash",
+      "title": "$ python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {
+        "command": "python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8",
+        "timeout": 0,
+        "pty": false,
+        "async": true
+      },
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "$ python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_K5i9Wo25hGBxHZ1AmySNMKHT|fc_tmp_ot16k6paeno",
+      "status": "completed",
+      "rawOutput": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Backgrounded as job bg_1 (no deadline); its output is injected into the conversation as a follow-up the moment it finishes. Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end your reply and wait to be woken."
+          }
+        ],
+        "details": {
+          "async": {
+            "state": "running",
+            "jobId": "bg_1",
+            "type": "bash"
+          },
+          "timeoutDisabled": true,
+          "requestedTimeoutSeconds": 0
+        }
+      },
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "$ python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8"
+          }
+        },
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Backgrounded as job bg_1 (no deadline); its output is injected into the conversation as a follow-up the moment it finishes. Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end your reply and wait to be woken."
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_K5i9Wo25hGBxHZ1AmySNMKHT|fc_tmp_ot16k6paeno",
+      "status": "in_progress",
+      "rawOutput": {
+        "content": [
+          {
+            "type": "text",
+            "text": ""
+          }
+        ],
+        "details": {
+          "async": {
+            "state": "running",
+            "jobId": "bg_1",
+            "type": "bash"
+          },
+          "trace": {
+            "v": 1,
+            "seq": 5,
+            "rootVpid": 1073741824,
+            "t_ns": 364253,
+            "script": "python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8",
+            "units": [
+              {
+                "at": 0,
+                "line": 1,
+                "bytes": 40,
+                "nodes": [
+                  {
+                    "k": "and_or",
+                    "lo": 0,
+                    "hi": 40,
+                    "state": "running"
+                  },
+                  {
+                    "k": "pipeline",
+                    "lo": 0,
+                    "hi": 40,
+                    "p": 0,
+                    "state": "running"
+                  },
+                  {
+                    "k": "simple",
+                    "lo": 0,
+                    "hi": 40,
+                    "p": 1,
+                    "state": "running",
+                    "runs": 1,
+                    "live": 1,
+                    "at": 34004,
+                    "argv": ["python3", "-c", "import time; time.sleep(90)"],
+                    "res": "external",
+                    "pid": 1077
+                  },
+                  {
+                    "k": "word",
+                    "lo": 0,
+                    "hi": 7,
+                    "p": 2,
+                    "state": "pending"
+                  },
+                  {
+                    "k": "word",
+                    "lo": 8,
+                    "hi": 10,
+                    "p": 2,
+                    "state": "pending"
+                  },
+                  {
+                    "k": "word",
+                    "lo": 11,
+                    "hi": 40,
+                    "p": 2,
+                    "state": "pending"
+                  }
+                ],
+                "syntax": "AwAAAAAAAAskcHl0aG9uMy1jaW1wb3J0IHRpbWU7IHRpbWUuc2xlZXAoOTApDBkAAAcAGQAHAgAYAwAHAQQYBAgCAQRZAAkbAgAYBQsdAQIFAAAAAwgGAgQCACgBAgMBACgBAgIAACgBAkEAAAACAQIAAAAAAQI="
+              }
+            ],
+            "history": [
+              {
+                "seq": 1,
+                "t_ns": 0,
+                "event_seq": 0,
+                "segment": 0,
+                "vpid": 1073741824,
+                "kind": "RunStart"
+              },
+              {
+                "seq": 3,
+                "t_ns": 34004,
+                "event_seq": 2,
+                "segment": 0,
+                "u": 0,
+                "n": 2,
+                "command": {
+                  "run": 3,
+                  "vpid": 1073741824,
+                  "seq": 66
+                },
+                "vpid": 1073741824,
+                "kind": "CmdStart"
+              },
+              {
+                "seq": 4,
+                "t_ns": 64684,
+                "event_seq": 3,
+                "segment": 0,
+                "u": 0,
+                "n": 2,
+                "command": {
+                  "run": 3,
+                  "vpid": 1073741824,
+                  "seq": 66
+                },
+                "vpid": 1073741824,
+                "kind": "CmdExpanded",
+                "argv": ["python3", "-c", "import time; time.sleep(90)"],
+                "assigns": [],
+                "resolved": "external",
+                "redirs": []
+              },
+              {
+                "seq": 5,
+                "t_ns": 364253,
+                "event_seq": 4,
+                "segment": 0,
+                "u": 0,
+                "n": 2,
+                "command": {
+                  "run": 3,
+                  "vpid": 1073741824,
+                  "seq": 66
+                },
+                "vpid": 1073741824,
+                "kind": "Spawn",
+                "pid": 1077,
+                "argv": ["python3", "-c", "import time; time.sleep(90)"]
+              }
+            ]
+          }
+        }
+      },
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "$ python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "Background"
+      },
+      "messageId": "4da77b23-2145-46ab-9518-c69879fa9fa9"
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": " job"
+      },
+      "messageId": "4da77b23-2145-46ab-9518-c69879fa9fa9"
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": " started"
+      },
+      "messageId": "4da77b23-2145-46ab-9518-c69879fa9fa9"
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "."
+      },
+      "messageId": "4da77b23-2145-46ab-9518-c69879fa9fa9"
+    }
+  ],
+  "thought": {
+    "sessionUpdate": "agent_thought_chunk",
+    "content": {
+      "type": "text",
+      "text": "\n\n"
+    },
+    "messageId": "da5cb5aa-be6a-44af-8e56-cfa63a2f764e"
+  },
+  "jobDone": {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "call_K5i9Wo25hGBxHZ1AmySNMKHT|fc_tmp_ot16k6paeno",
+    "status": "completed",
+    "rawOutput": {
+      "content": [
+        {
+          "type": "text",
+          "text": "BGDONE-b203c7c8\n\n\nWall time: 90.07 seconds"
+        }
+      ],
+      "details": {
+        "wallTimeNoticeEmitted": true,
+        "timeoutDisabled": true,
+        "requestedTimeoutSeconds": 0,
+        "wallTimeMs": 90069.579581,
+        "trace": {
+          "v": 1,
+          "seq": 15,
+          "status": 0,
+          "rootVpid": 1073741824,
+          "t_ns": 90012206722,
+          "script": "python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8",
+          "units": [
+            {
+              "at": 0,
+              "line": 1,
+              "bytes": 40,
+              "nodes": [
+                {
+                  "k": "and_or",
+                  "lo": 0,
+                  "hi": 40,
+                  "state": "ok"
+                },
+                {
+                  "k": "pipeline",
+                  "lo": 0,
+                  "hi": 40,
+                  "p": 0,
+                  "state": "ok"
+                },
+                {
+                  "k": "simple",
+                  "lo": 0,
+                  "hi": 40,
+                  "p": 1,
+                  "state": "ok",
+                  "runs": 1,
+                  "st": 0,
+                  "ns": 90011772193,
+                  "at": 34004,
+                  "argv": ["python3", "-c", "import time; time.sleep(90)"],
+                  "res": "external",
+                  "pid": 1077,
+                  "end_ns": 90011806197,
+                  "end_seq": 6
+                },
+                {
+                  "k": "word",
+                  "lo": 0,
+                  "hi": 7,
+                  "p": 2,
+                  "state": "skipped"
+                },
+                {
+                  "k": "word",
+                  "lo": 8,
+                  "hi": 10,
+                  "p": 2,
+                  "state": "skipped"
+                },
+                {
+                  "k": "word",
+                  "lo": 11,
+                  "hi": 40,
+                  "p": 2,
+                  "state": "skipped"
+                }
+              ],
+              "syntax": "AwAAAAAAAAskcHl0aG9uMy1jaW1wb3J0IHRpbWU7IHRpbWUuc2xlZXAoOTApDBkAAAcAGQAHAgAYAwAHAQQYBAgCAQRZAAkbAgAYBQsdAQIFAAAAAwgGAgQCACgBAgMBACgBAgIAACgBAkEAAAACAQIAAAAAAQI="
+            },
+            {
+              "at": 42,
+              "line": 1,
+              "bytes": 20,
+              "nodes": [
+                {
+                  "k": "and_or",
+                  "lo": 0,
+                  "hi": 20,
+                  "state": "ok"
+                },
+                {
+                  "k": "pipeline",
+                  "lo": 0,
+                  "hi": 20,
+                  "p": 0,
+                  "state": "ok"
+                },
+                {
+                  "k": "simple",
+                  "lo": 0,
+                  "hi": 20,
+                  "p": 1,
+                  "state": "ok",
+                  "runs": 1,
+                  "st": 0,
+                  "ns": 42279,
+                  "at": 90012160291,
+                  "argv": ["echo", "BGDONE-b203c7c8"],
+                  "res": "intrinsic",
+                  "end_ns": 90012202570,
+                  "end_seq": 13
+                },
+                {
+                  "k": "word",
+                  "lo": 0,
+                  "hi": 4,
+                  "p": 2,
+                  "state": "skipped"
+                },
+                {
+                  "k": "word",
+                  "lo": 5,
+                  "hi": 20,
+                  "p": 2,
+                  "state": "skipped"
+                }
+              ],
+              "syntax": "AwAAAAAAAAkTZWNob0JHRE9ORS1iMjAzYzdjOAoZAAAEABkABA8AGAMABAEEGAQFDwEEBQAAAAIEAgQCABQBAgMBABQBAgIAABQBAkEAAAACAQIAAAAAAQI="
+            }
+          ],
+          "history": [
+            {
+              "seq": 1,
+              "t_ns": 0,
+              "event_seq": 0,
+              "segment": 0,
+              "vpid": 1073741824,
+              "kind": "RunStart"
+            },
+            {
+              "seq": 3,
+              "t_ns": 34004,
+              "event_seq": 2,
+              "segment": 0,
+              "u": 0,
+              "n": 2,
+              "command": {
+                "run": 3,
+                "vpid": 1073741824,
+                "seq": 66
+              },
+              "vpid": 1073741824,
+              "kind": "CmdStart"
+            },
+            {
+              "seq": 4,
+              "t_ns": 64684,
+              "event_seq": 3,
+              "segment": 0,
+              "u": 0,
+              "n": 2,
+              "command": {
+                "run": 3,
+                "vpid": 1073741824,
+                "seq": 66
+              },
+              "vpid": 1073741824,
+              "kind": "CmdExpanded",
+              "argv": ["python3", "-c", "import time; time.sleep(90)"],
+              "assigns": [],
+              "resolved": "external",
+              "redirs": []
+            },
+            {
+              "seq": 5,
+              "t_ns": 364253,
+              "event_seq": 4,
+              "segment": 0,
+              "u": 0,
+              "n": 2,
+              "command": {
+                "run": 3,
+                "vpid": 1073741824,
+                "seq": 66
+              },
+              "vpid": 1073741824,
+              "kind": "Spawn",
+              "pid": 1077,
+              "argv": ["python3", "-c", "import time; time.sleep(90)"]
+            },
+            {
+              "seq": 6,
+              "t_ns": 90011806197,
+              "event_seq": 5,
+              "segment": 0,
+              "u": 0,
+              "n": 2,
+              "command": {
+                "run": 3,
+                "vpid": 1073741824,
+                "seq": 66
+              },
+              "vpid": 1073741824,
+              "kind": "CmdEnd",
+              "status": 0,
+              "dur_ns": 90011772193,
+              "pipestatus": []
+            },
+            {
+              "seq": 7,
+              "t_ns": 90011835801,
+              "event_seq": 6,
+              "segment": 0,
+              "vpid": 1073741824,
+              "kind": "RunEnd",
+              "status": 0
+            },
+            {
+              "seq": 8,
+              "t_ns": 90012121362,
+              "event_seq": 7,
+              "segment": 1,
+              "vpid": 1073741824,
+              "kind": "RunStart"
+            },
+            {
+              "seq": 10,
+              "t_ns": 90012160291,
+              "event_seq": 9,
+              "segment": 1,
+              "u": 1,
+              "n": 2,
+              "command": {
+                "run": 4,
+                "vpid": 1073741824,
+                "seq": 67
+              },
+              "vpid": 1073741824,
+              "kind": "CmdStart"
+            },
+            {
+              "seq": 11,
+              "t_ns": 90012160291,
+              "event_seq": 10,
+              "segment": 1,
+              "u": 1,
+              "n": 2,
+              "command": {
+                "run": 4,
+                "vpid": 1073741824,
+                "seq": 67
+              },
+              "vpid": 1073741824,
+              "kind": "CmdExpanded",
+              "argv": ["echo", "BGDONE-b203c7c8"],
+              "assigns": [],
+              "resolved": "intrinsic",
+              "redirs": []
+            },
+            {
+              "seq": 12,
+              "t_ns": 90012201047,
+              "segment": 1,
+              "u": 1,
+              "n": 2,
+              "command": {
+                "run": 4,
+                "vpid": 1073741824,
+                "seq": 67
+              },
+              "vpid": 1073741824,
+              "kind": "Output",
+              "text": "BGDONE-b203c7c8\n",
+              "fd": 1
+            },
+            {
+              "seq": 13,
+              "t_ns": 90012202570,
+              "event_seq": 11,
+              "segment": 1,
+              "u": 1,
+              "n": 2,
+              "command": {
+                "run": 4,
+                "vpid": 1073741824,
+                "seq": 67
+              },
+              "vpid": 1073741824,
+              "kind": "CmdEnd",
+              "status": 0,
+              "dur_ns": 42279,
+              "pipestatus": []
+            },
+            {
+              "seq": 14,
+              "t_ns": 90012206722,
+              "event_seq": 12,
+              "segment": 1,
+              "logicalEnd": true,
+              "logicalStatus": 0,
+              "vpid": 1073741824,
+              "kind": "RunEnd",
+              "status": 0
+            }
+          ]
+        },
+        "async": {
+          "state": "completed",
+          "jobId": "bg_1",
+          "type": "bash"
+        }
+      }
+    },
+    "content": [
+      {
+        "type": "content",
+        "content": {
+          "type": "text",
+          "text": "$ python3 -c 'import time; time.sleep(90)'; echo BGDONE-b203c7c8"
+        }
+      },
+      {
+        "type": "content",
+        "content": {
+          "type": "text",
+          "text": "BGDONE-b203c7c8\n\n\nWall time: 90.07 seconds"
+        }
+      }
+    ]
+  }
+}

@@ -24,7 +24,6 @@ export type QueuedRigProviderOptions = {
   agent?: 'claude'
   rewind?: NonNullable<StructuredAgentSessionAdapter['rewind']>
   recoverRewind?: NonNullable<StructuredAgentSessionAdapter['recoverRewind']>
-  mailJoinsOpenTurn?: NonNullable<StructuredAgentSessionAdapter['mailJoinsOpenTurn']>
   /** Resume the saved thread on later children after close/death. */
   restartable?: true
   /** Startup never answers; queued input cannot run. */
@@ -163,7 +162,6 @@ export function createQueuedRigProvider(
         }
       : {}),
     ...(options.recoverRewind ? { recoverRewind: options.recoverRewind } : {}),
-    ...(options.mailJoinsOpenTurn ? { mailJoinsOpenTurn: options.mailJoinsOpenTurn } : {}),
     ...(options.windsDown
       ? {
           awaitStoppedRequestEnd: async (sessionId: string, stoppedAt: number) => {

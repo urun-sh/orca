@@ -1,4 +1,3 @@
-import type { AcpDialect } from '../acp-dialects/acp-dialect'
 import type { SessionUpdate } from '../generated/acp-protocol.generated'
 import { AcpItemOwnership } from './acp-item-ownership'
 import { AcpToolTimeline } from './acp-tool-timeline'
@@ -9,14 +8,14 @@ export class AcpTimelineOwnership {
   readonly tools: AcpToolTimeline
   readonly messages: AcpTurnMessages
   disposed = false
-  private replyEnded?: string
+  private replied?: string
 
-  constructor(private readonly dialect: AcpDialect) {
+  constructor() {
     this.tools = new AcpToolTimeline(this.items)
     this.messages = new AcpTurnMessages(this.items)
   }
 
-  /** `owner` keeps message chunks; output after the dialect's reply-end mark reopens `turn`'s reply. */
+  /** `owner` keeps message chunks; `turn`'s newest output, apart from its background jobs, is its reply or not. */
   observe(
     owner: string | undefined,
     turn: string | undefined,
@@ -24,16 +23,19 @@ export class AcpTimelineOwnership {
     opens: boolean
   ): void {
     this.messages.observe(owner, update)
-    if (opens) {
-      this.replyEnded = undefined
-    } else if (turn !== undefined && update && this.dialect.replyEnd?.(update)) {
-      this.replyEnded = turn
+    const job =
+      (update?.sessionUpdate === 'tool_call_update' || update?.sessionUpdate === 'tool_call') &&
+      this.tools.backgrounds(update.toolCallId)
+    if (opens && !job) {
+      this.replied = update?.sessionUpdate === 'agent_message_chunk' ? turn : undefined
     }
   }
 
-  /** The reply ended and no call runs, so only background work holds the turn open. */
-  get awaitsOnlyBackgroundWork(): boolean {
-    return this.replyEnded !== undefined && !this.tools.running(this.replyEnded)
+  /** The newest output is the reply, no call runs, and a background job of its turn does. A reply
+   *  still streaming reads the same: only the agent can say its run ended. */
+  get repliedWithJobsRunning(): boolean {
+    const turn = this.replied
+    return turn !== undefined && this.tools.runsJobs(turn) && !this.tools.running(turn)
   }
 
   operation(): { settled: (turn: string) => boolean; open: (turn: string) => void } {
@@ -52,8 +54,8 @@ export class AcpTimelineOwnership {
     this.tools.end(turn)
     this.messages.end(turn)
     this.items.end(turn)
-    if (this.replyEnded === turn) {
-      this.replyEnded = undefined
+    if (this.replied === turn) {
+      this.replied = undefined
     }
   }
 

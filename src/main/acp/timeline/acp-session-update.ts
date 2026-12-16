@@ -95,6 +95,12 @@ export function acpSessionUpdate(
       const tasks = (call ? (dialect.toolBackgroundTasks?.(update, call) ?? []) : []).filter(
         (task) => !subagents.has(task.taskId)
       )
+      // A call that returned while its work runs on reports that task from now on.
+      for (const task of tasks) {
+        if (task.taskId === update.toolCallId) {
+          tools.restateBackgrounded(task)
+        }
+      }
       return [...events, ...backgroundTasks.translate(tasks, join.join), ...subagentEvents]
     }
     case 'plan':
