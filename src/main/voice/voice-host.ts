@@ -1,5 +1,6 @@
 // This host's voice call bridge and the admin panel it answers to; the routes and the voice link share them.
 import { readFileSync } from 'node:fs'
+import { OWNER_ACTS_FOR } from '../../shared/bots/bot-acts-for'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
 import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
@@ -37,37 +38,25 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
   routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,
-    startBridge: async (botId, url, by) => {
-      // Loaded on the first call: the runtime listener starts without the chat machinery.
-      const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
-        import('../bots/bot-chat-session'),
-        import('../bots/bot-automation-sessions')
-      ])
-      const text = `/urun-live bridge ${url} ${by}`
-      // 'now': a busy bot still takes the call at once instead of after its running turn.
-      const chats = runtimeBotChats(runtime)
-      return chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now')).sessionId
-    },
-    setComputer: async (botId, on) => {
-      // Lazy for the same reason as startBridge's.
+    startBridge: (botId, url, by) => startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`),
+    setComputer: async (botId, sessionId, on) => {
+      // Lazy for the same reason as startBridgeInChat's.
       const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
         import('../bots/bot-chat-session'),
         import('../bots/bot-automation-sessions')
       ])
       const text = `/computer ${on ? 'on' : 'off'}`
       const chats = runtimeBotChats(runtime)
-      chatThatTookIt(await chats.sendToChat(botId, text, undefined, undefined, 'now'))
+      chatThatTookIt(await chats.sendToSession(botId, sessionId, text, undefined, undefined, 'now'))
     },
-    restartAgent: async (botId) => {
-      // Lazy for the same reason as startBridge's.
-      const { runtimeBotChats, requireStructuredHost } = await import('../bots/bot-chat-session')
+    restartAgent: async (sessionId) => {
+      // Lazy for the same reason as startBridgeInChat's.
+      const { requireStructuredHost } = await import('../bots/bot-chat-session')
       const host = await requireStructuredHost(runtime)
       let stopped = false
       // A refused close throws; a busy chat refuses, so its running turn is never cut.
-      await runtimeBotChats(runtime)
-        .withChat(botId, (sessionId) =>
-          host.close(sessionId, 'evict', (work) => (stopped = work.state !== 'busy'))
-        )
+      await host
+        .close(sessionId, 'evict', (work) => (stopped = work.state !== 'busy'))
         .catch(() => {})
       return stopped
     },
@@ -80,6 +69,54 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
     }
   })
   return routes
+}
+
+/** Has one of the bot's chats run `command`, and resolves with that chat once its agent has it, so
+ *  the bridge token's 30 s start then. The Home Chat takes it unless it is mid-turn: a busy chat
+ *  hands the command over only after its turn ends, so the call starts a chat of its own. */
+async function startBridgeInChat(
+  runtime: OrcaRuntimeService,
+  botId: string,
+  command: string
+): Promise<string> {
+  // Loaded on the first call: the runtime listener starts without the chat machinery.
+  const [chatSession, { botTurns, chatThatTookIt }, { mintAgentSessionOperationId }, settlement] =
+    await Promise.all([
+      import('../bots/bot-chat-session'),
+      import('../bots/bot-automation-sessions'),
+      import('../runtime/orchestration/mailbox/structured-pointer/structured-pointer-operation-id'),
+      import('../native-chat/agent-session-wire/delivery/structured-agent-session-send-settlement')
+    ])
+  const bot = runtime.bots.list().find((entry) => entry.id === botId)
+  if (!bot) {
+    throw new Error('bot_not_found')
+  }
+  let sent: { sessionId: string; clientMessageId: string }
+  if (bot.chatSessionId && botTurns.running(bot.chatSessionId)) {
+    const clientMessageId = mintAgentSessionOperationId(Date.now())
+    const sessionId = await chatSession.startBotSession(runtime, bot, {
+      message: { text: command, clientMessageId },
+      background: true,
+      // A caller is waiting: the call never queues behind the host's other new chats.
+      newChatAdmissionExempt: true,
+      actsFor: { actsFor: [...OWNER_ACTS_FOR] }
+    })
+    sent = { sessionId, clientMessageId }
+  } else {
+    const chats = chatSession.runtimeBotChats(runtime)
+    sent = chatThatTookIt(await chats.sendToChat(botId, command, undefined, undefined, 'now'))
+  }
+  const host = await chatSession.requireStructuredHost(runtime)
+  await host
+    .waitForSendSettlement(sent.sessionId, sent.clientMessageId, {
+      until: 'dispatched',
+      budgetMs: settlement.STRUCTURED_AGENT_SESSION_START_WAIT_MS
+    })
+    .catch((error: unknown) => {
+      // Unknown is not refused: the token's 30 s start now instead.
+      console.warn(`[voice] could not wait for ${bot.name}'s chat to take the call: ${String(error)}`)
+    })
+  return sent.sessionId
 }
 
 /** The runtime listener's port, which the bot's urun-live extension dials on loopback. */

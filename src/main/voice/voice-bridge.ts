@@ -9,12 +9,16 @@ export const VOICE_BRIDGE_PATH_PREFIX = '/voice/bridge/'
 const BRIDGE_PATH = /^\/voice\/bridge\/([\w-]{43})$/
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 
-type Pending = { expiresAt: number; pair: (ws: WebSocket | null) => void }
+type Pending = { expiresAt: number | null; pair: (ws: WebSocket | null) => void }
 
 export type VoiceBridgeMint = {
   token: string
-  /** The extension's socket; null when it did not come within the TTL or the call cancelled. */
+  /** The extension's socket; null when it did not come within the TTL after `arm`, or the call
+   *  cancelled. */
   paired: Promise<WebSocket | null>
+  /** Starts the TTL: called once the bot's chat has taken the bridge command, so a command that
+   *  waited in the chat's queue still finds its token. */
+  arm: () => void
   cancel: () => void
 }
 
@@ -35,6 +39,7 @@ export class VoiceBridges {
     private readonly ttlMs = VOICE_BRIDGE_TTL_MS
   ) {}
 
+  /** A token with no deadline until `arm`; the caller cancels it when the call goes away first. */
   mint(): VoiceBridgeMint {
     const token = randomBytes(32).toString('base64url')
     const { promise, resolve } = Promise.withResolvers<WebSocket | null>()
@@ -44,10 +49,17 @@ export class VoiceBridges {
       this.pending.delete(token)
       resolve(ws)
     }
-    timer = setTimeout(() => settle(null), this.ttlMs)
-    timer.unref()
-    this.pending.set(token, { expiresAt: this.now() + this.ttlMs, pair: settle })
-    return { token, paired: promise, cancel: () => settle(null) }
+    const entry: Pending = { expiresAt: null, pair: settle }
+    const arm = (): void => {
+      if (entry.expiresAt !== null || !this.pending.has(token)) {
+        return
+      }
+      entry.expiresAt = this.now() + this.ttlMs
+      timer = setTimeout(() => settle(null), this.ttlMs)
+      timer.unref()
+    }
+    this.pending.set(token, entry)
+    return { token, paired: promise, arm, cancel: () => settle(null) }
   }
 
   /** Spends the request's token: only a direct loopback request with a live, unspent token gets the
@@ -58,7 +70,7 @@ export class VoiceBridges {
     if (!token || !entry || !directLoopback(request)) {
       return null
     }
-    if (entry.expiresAt <= this.now()) {
+    if (entry.expiresAt !== null && entry.expiresAt <= this.now()) {
       entry.pair(null)
       return null
     }
