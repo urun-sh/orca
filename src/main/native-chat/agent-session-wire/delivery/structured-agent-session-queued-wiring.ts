@@ -66,12 +66,9 @@ export function wireStructuredAgentSessionQueuedMessages(
                   acquisitionGeneration: child.generation
                 }) ?? { kind: 'codex-unavailable' })
               : { kind: 'codex-unavailable' },
-        // A provider that takes input mid-turn only by cancelling its prompt gets mail after the
-        // turn, unless the turn is held open only for background work: then the cancel cuts nothing.
+        // A provider that takes input mid-turn only by cancelling its prompt gets mail after the turn.
         mailJoinsTurn:
-          !record ||
-          ctx.deps.agents.capabilities(record.provider)?.steering !== 'queue' ||
-          (!!child && ctx.deps.adapter.mailJoinsOpenTurn?.(sessionId, child.fence) === true)
+          !record || ctx.deps.agents.capabilities(record.provider)?.steering !== 'queue'
       }
     },
     submissionReceipt: (sessionId) => context().deps.store.submissionReceipt(sessionId),

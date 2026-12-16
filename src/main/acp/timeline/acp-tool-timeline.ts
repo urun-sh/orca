@@ -104,6 +104,13 @@ export class AcpToolTimeline {
     return { events, tasks }
   }
 
+  /** A task made of its own call: the call's later updates report the task. */
+  restateBackgrounded(task: { taskId: string; parentToolUseId?: string }): void {
+    if (task.parentToolUseId === task.taskId && !this.backgrounded.has(task.taskId)) {
+      this.backgrounded.set(task.taskId, true)
+    }
+  }
+
   /** The call with its whole input; a running journal copy holds only a preview. */
   wholeCall(toolCallId: string, body: AgentJournalToolCallItem): AgentJournalToolCallItem {
     const input = this.whole.get(toolCallId)?.input
@@ -290,6 +297,13 @@ export class AcpToolTimeline {
       }
     }
     return false
+  }
+
+  /** A call of `turn` returned while its work still runs as a background task. */
+  runsJobs(turn: string): boolean {
+    return this.backgrounded
+      .entries()
+      .some(([callId, task]) => task === true && this.turn(callId) === turn)
   }
 
   turn(toolCallId: string): string | undefined {
