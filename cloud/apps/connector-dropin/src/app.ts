@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { createConnectorRoutes } from './connector-routes.js'
 import { ConnectorSlackOutbound } from './connector-slack-outbound.js'
 import { createConnectorTokenVerifier, type ConnectorTokenVerifier } from './connector-token.js'
+import { ConnectorUpstream } from './connector-upstream.js'
 import type { DropinConfig } from './dropin-config.js'
 import { dropinMetrics, readDropinHealth } from './dropin-health.js'
 import { DropinStore } from './dropin-store.js'
@@ -26,7 +27,7 @@ export type ConnectorDropin = {
 
 export function createConnectorDropin(
   config: DropinConfig,
-  overrides: { call?: SlackCall; verify?: ConnectorTokenVerifier; now?: () => number; pollHoldMs?: number } = {}
+  overrides: { call?: SlackCall; verify?: ConnectorTokenVerifier; now?: () => number; pollHoldMs?: number; fetch?: typeof fetch } = {}
 ): ConnectorDropin {
   const now = overrides.now ?? Date.now
   const call = overrides.call ?? createSlackCall()
@@ -36,6 +37,9 @@ export function createConnectorDropin(
   const posts = new SlackPostQueue(store, call, (appId) => apps.app(appId)?.botToken ?? null, now)
   const intake = new SlackIntake(store, apps, waiters, call, config.ownerSlackUsers, now)
   const outbound = new ConnectorSlackOutbound(store, apps, posts, intake, call)
+  const upstream = config.upstreamUrl
+    ? new ConnectorUpstream(config.upstreamUrl, (machine) => waiters.notify(machine), overrides.fetch, now)
+    : null
   const verify =
     overrides.verify ??
     createConnectorTokenVerifier({
@@ -57,7 +61,7 @@ export function createConnectorDropin(
   )
   app.route(
     '/',
-    createConnectorRoutes({ store, verify, waiters, outbound, posts, apps, call, now, ...(overrides.pollHoldMs ? { pollHoldMs: overrides.pollHoldMs } : {}) })
+    createConnectorRoutes({ store, verify, waiters, outbound, posts, apps, call, upstream, now, ...(overrides.pollHoldMs ? { pollHoldMs: overrides.pollHoldMs } : {}) })
   )
 
   let sweep: NodeJS.Timeout | undefined
@@ -79,6 +83,7 @@ export function createConnectorDropin(
     },
     stop() {
       clearInterval(sweep)
+      upstream?.stop()
       apps.stop()
       posts.stop()
       store.close()

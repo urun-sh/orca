@@ -51,7 +51,7 @@ function slackFake(postResults: SlackCallResult[] = []) {
   return { calls, call }
 }
 
-async function startDropin(call: SlackCall, now: () => number = Date.now): Promise<ConnectorDropin> {
+async function startDropin(call: SlackCall, now: () => number = Date.now, upstream?: typeof fetch): Promise<ConnectorDropin> {
   const config: DropinConfig = {
     port: 0,
     tls: null,
@@ -62,12 +62,14 @@ async function startDropin(call: SlackCall, now: () => number = Date.now): Promi
     allowedAccounts: ['acct'],
     ownerSlackUsers: [OWNER],
     slackApps: [{ appId: APP_ID, botToken: 'xoxb-test', appToken: 'xapp-test', bot: 'ceo' }],
-    stallMs: 60_000
+    stallMs: 60_000,
+    upstreamUrl: upstream ? 'https://connector.test' : null
   }
   const dropin = createConnectorDropin(config, {
     call,
     now,
     pollHoldMs: 50,
+    ...(upstream ? { fetch: upstream } : {}),
     verify: async (token) => (token === 'good' ? { ok: true, account: 'acct', machine: 'acct:m1' } : { ok: false, code: 'signature' })
   })
   dropins.push(dropin)
@@ -82,6 +84,7 @@ const machineCall = (dropin: ConnectorDropin, method: string, path: string, body
     headers: { authorization: 'Bearer good', 'content-type': 'application/json' },
     body: JSON.stringify(body)
   })
+const placeOf = (botId: string) => Buffer.from(JSON.stringify(['bot', botId])).toString('base64url')
 
 // Every answer is read with the schema the machine reads it with, so a wire drift fails here.
 describe('connector drop-in', () => {
@@ -151,5 +154,84 @@ describe('connector drop-in', () => {
       new SignJWT({ mid: 'machine-1' }).setProtectedHeader({ alg: 'ES256', kid: 'k1' }).setSubject(sub).setExpirationTime('5m').sign(privateKey)
     expect(await verify(await sign('acct'))).toEqual({ ok: true, account: 'acct', machine: 'acct:machine-1' })
     expect(await verify(await sign('someone-else'))).toEqual({ ok: false, code: 'account', account: 'someone-else' })
+  })
+
+  it('passes a bot without tokens here through to the upstream cloud and keeps the seeded bot local', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'dropin-'))
+    const slack = slackFake()
+    const received: { method: string; path: string; body: unknown }[] = []
+    const upstreamPoll = Promise.withResolvers<unknown>()
+    let polls = 0
+    const upstream: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname
+      const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined
+      if (path !== '/v1/connector/poll') received.push({ method: init?.method ?? 'GET', path, body })
+      if (path === '/v1/connector/hello') return Response.json({ helloRev: 900, features: ['actions', 'review', 'replies.outbox', 'bots.pages'] })
+      if (path === '/v1/connector/poll') {
+        expect(body).toEqual({ v: 1, helloRev: 900 })
+        // One answer, then held until the drop-in stops.
+        if (polls++ === 0) return Response.json(await upstreamPoll.promise)
+        const { promise, reject } = Promise.withResolvers<Response>()
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        return promise
+      }
+      if (path === '/v1/connector/replies') return Response.json({ status: 'posted', messageId: 'upstream.1' })
+      if (path === '/v1/connector/actions') return Response.json({ ok: false, refusal: 'not_connected', message: 'from upstream' })
+      return new Response(null, { status: 204 })
+    }
+    const dropin = await startDropin(slack.call, Date.now, upstream)
+    const twoBots = { ...HELLO, bots: [...HELLO.bots, { id: 'bot-growth', name: 'Growth', agent: 'omp', members: [], paused: false }] }
+    const hello = ConnectorHelloResponseSchema.parse(await (await machineCall(dropin, 'PUT', '/v1/connector/hello', twoBots)).json())
+    expect(received).toEqual([{ method: 'PUT', path: '/v1/connector/hello', body: twoBots }])
+    expect(hello.features).toEqual(['actions', 'review'])
+
+    await dropin.intake.onEvents(dropin.apps.apps[0]!, { event: { type: 'app_mention', user: OWNER, channel: 'C1', ts: '1700.0001', text: `<@${BOT_USER}> ship it` } })
+    const pollAt = async () =>
+      ConnectorPollResponseSchema.parse(await (await machineCall(dropin, 'POST', '/v1/connector/poll', { v: 1, helloRev: hello.helloRev })).json())
+    const [local] = (await pollAt()).deliveries
+    expect(local).toMatchObject({ kind: 'start', placeId: placeOf('bot-ceo') })
+    const passed = { ...local!, deliveryId: 'up-1', placeId: placeOf('bot-growth'), conversation: { source: 'slack', externalId: 'up-conv' } }
+    upstreamPoll.resolve({ v: 1, serverNow: Date.now(), holdMs: 0, deliveries: [passed] })
+    await vi.waitFor(async () => expect((await pollAt()).deliveries).toEqual([expect.objectContaining({ deliveryId: 'up-1', placeId: placeOf('bot-growth') })]))
+
+    received.length = 0
+    const acks = { v: 1, helloRev: hello.helloRev, acks: [{ deliveryId: local!.deliveryId, step: 'received' }, { deliveryId: 'up-1', step: 'received' }] }
+    expect((await machineCall(dropin, 'POST', '/v1/connector/acks', acks)).status).toBe(204)
+    const unlinked = (externalId: string) => ({ kind: 'unlinked', conversation: { source: 'slack', externalId }, paneKey: 'pane-1' })
+    const events = { v: 1, helloRev: hello.helloRev, seq: 0, events: [unlinked(local!.conversation.externalId), unlinked('up-conv')] }
+    expect((await machineCall(dropin, 'POST', '/v1/connector/events', events)).status).toBe(204)
+    const reply = (externalId: string) => ({ v: 1, replyId: `r-${externalId}`, conversation: { source: 'slack', externalId }, turnId: 1, text: 'done' })
+    const theirReply = ConnectorReplyResponseSchema.parse(await (await machineCall(dropin, 'POST', '/v1/connector/replies', reply('up-conv'))).json())
+    const ourReply = ConnectorReplyResponseSchema.parse(await (await machineCall(dropin, 'POST', '/v1/connector/replies', reply(local!.conversation.externalId))).json())
+    const action = (botId: string) => ({ v: 1, botId, verb: 'capabilities', args: {} })
+    const theirAction = ConnectorActionResponseSchema.parse(await (await machineCall(dropin, 'POST', '/v1/connector/actions', action('bot-growth'))).json())
+    const ourAction = ConnectorActionResponseSchema.parse(await (await machineCall(dropin, 'POST', '/v1/connector/actions', action('bot-ceo'))).json())
+
+    // The upstream sees only the passed-through bot's side, under its own helloRev.
+    expect(received).toEqual([
+      { method: 'POST', path: '/v1/connector/acks', body: { ...acks, helloRev: 900, acks: [acks.acks[1]] } },
+      { method: 'POST', path: '/v1/connector/events', body: { ...events, helloRev: 900, events: [events.events[1]] } },
+      { method: 'POST', path: '/v1/connector/replies', body: reply('up-conv') },
+      { method: 'POST', path: '/v1/connector/actions', body: action('bot-growth') }
+    ])
+    expect(theirReply).toEqual({ status: 'posted', messageId: 'upstream.1' })
+    expect(theirAction).toMatchObject({ ok: false, message: 'from upstream' })
+    expect(ourReply).toMatchObject({ status: 'posted' })
+    expect(ourAction.ok).toBe(true)
+    expect(slack.calls.filter((entry) => entry.method === 'chat.postMessage')).toEqual([
+      { method: 'chat.postMessage', body: expect.objectContaining({ channel: 'C1', thread_ts: '1700.0001', text: 'done' }) }
+    ])
+  })
+
+  it('serves the seeded bot while the upstream cloud is unreachable', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'dropin-'))
+    const dropin = await startDropin(slackFake().call, Date.now, async () => {
+      throw new Error('connect ECONNREFUSED')
+    })
+    const hello = ConnectorHelloResponseSchema.parse(await (await machineCall(dropin, 'PUT', '/v1/connector/hello', HELLO)).json())
+    expect(hello.features).toEqual(['actions'])
+    await dropin.intake.onEvents(dropin.apps.apps[0]!, { event: { type: 'app_mention', user: OWNER, channel: 'C1', ts: '1700.0002', text: `<@${BOT_USER}> status` } })
+    const poll = ConnectorPollResponseSchema.parse(await (await machineCall(dropin, 'POST', '/v1/connector/poll', { v: 1, helloRev: hello.helloRev })).json())
+    expect(poll.deliveries).toEqual([expect.objectContaining({ kind: 'start', placeId: placeOf('bot-ceo') })])
   })
 })

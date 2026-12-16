@@ -35,7 +35,9 @@ const EnvSchema = z.object({
   DROPIN_OWNER_SLACK_USERS: commaList,
   DROPIN_SLACK_APPS_FILE: z.string().min(1),
   // /healthz fails once the oldest unsent post or a dropped Slack socket is older than this.
-  DROPIN_STALL_SECONDS: z.coerce.number().int().positive().default(300)
+  DROPIN_STALL_SECONDS: z.coerce.number().int().positive().default(300),
+  // Bots whose Slack app has no tokens here pass through to this connector cloud; empty turns that off.
+  DROPIN_UPSTREAM_URL: z.union([z.literal(''), z.string().url()]).default('https://connector.orca.dev')
 })
 
 export type DropinConfig = {
@@ -49,6 +51,7 @@ export type DropinConfig = {
   ownerSlackUsers: readonly string[]
   slackApps: readonly SlackAppConfig[]
   stallMs: number
+  upstreamUrl: string | null
 }
 
 export function loadDropinConfig(env: NodeJS.ProcessEnv = process.env): DropinConfig {
@@ -70,6 +73,7 @@ export function loadDropinConfig(env: NodeJS.ProcessEnv = process.env): DropinCo
     allowedAccounts: parsed.DROPIN_ALLOWED_ACCOUNTS,
     ownerSlackUsers: parsed.DROPIN_OWNER_SLACK_USERS,
     slackApps: Object.entries(apps).map(([appId, app]) => ({ appId, ...app })),
-    stallMs: parsed.DROPIN_STALL_SECONDS * 1000
+    stallMs: parsed.DROPIN_STALL_SECONDS * 1000,
+    upstreamUrl: parsed.DROPIN_UPSTREAM_URL || null
   }
 }
