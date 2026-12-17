@@ -123,6 +123,71 @@ describe('warm calls', () => {
     server.close()
   })
 
+  it('runs a call in the chat its link was asked from, warm or cold (item 3888)', async () => {
+    let port = 0
+    const chats: (string | undefined)[] = []
+    const routes = createVoiceRoutes({
+      bridges: new VoiceBridges(),
+      listenerPort: () => port,
+      // The chat refuses, so the warm dies and pickup dials cold.
+      startBridge: async (_botId, _url, _by, _signal, chat) => {
+        chats.push(chat)
+        throw new Error('refused')
+      },
+      setComputer: async () => {},
+      restartAgent: async () => true,
+      admin: {
+        enabled: () => true,
+        verify: async (grant) => ({
+          by: 'ana@urun.sh',
+          kind: grant === 'v1' ? ('admin' as const) : ('call' as const)
+        }),
+        origin: () => 'https://admin.urun.sh',
+        bots: () => [{ id: 'bot-1', name: 'Ada' }]
+      }
+    })
+    const server = createServer()
+    server.on('upgrade', (request, socket, head) => routes.upgrade(request, socket, head))
+    const listening = Promise.withResolvers<void>()
+    server.listen(0, '127.0.0.1', listening.resolve)
+    await listening.promise
+    port = (server.address() as AddressInfo).port
+    const ended = (start: object): Promise<Frame> => {
+      const browser = new WsClient(`ws://127.0.0.1:${port}/voice/call`, {
+        headers: { origin: 'https://admin.urun.sh' }
+      })
+      const { promise, resolve } = Promise.withResolvers<Frame>()
+      browser.on('open', () => browser.send(JSON.stringify({ type: 'start', ...start })))
+      browser.on('message', (data) => {
+        const frame = JSON.parse(String(data)) as Frame
+        if (frame.type === 'ended') {
+          resolve(frame)
+          browser.close()
+        }
+      })
+      return promise
+    }
+
+    const warm = await routes.prewarm('c1', 'bot-1', 'thread-chat')
+    if (warm.status !== 202) {
+      throw new Error(`prewarm answered ${warm.status}`)
+    }
+    // The page warms the link again without naming a chat; the link still has one.
+    expect(await routes.prewarm('c1', 'bot-1')).toEqual(warm)
+    expect(await ended({ grant: 'c1', botId: 'bot-1', warmId: warm.body.warmId })).toEqual({
+      type: 'ended',
+      reason: 'refused'
+    })
+    // An admin's call from the panel names no chat.
+    expect(await ended({ grant: 'v1', botId: 'bot-1' })).toEqual({
+      type: 'ended',
+      reason: 'refused'
+    })
+    expect(chats).toEqual(['thread-chat', 'thread-chat', undefined])
+    routes.close()
+    server.close()
+  })
+
   it('passes on what the caller sends right after ready while the WebRTC leg still settles', async () => {
     let port = 0
     const routes = createVoiceRoutes({

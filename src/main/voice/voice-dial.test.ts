@@ -19,6 +19,10 @@ function chats({ busy }: { busy: boolean }) {
       seen.sends.push(`${delivery}: ${text}`)
       return { sessionId: 'home-chat', clientMessageId: 'm-home' }
     },
+    sendToSession: async (sessionId, text, delivery) => {
+      seen.sends.push(`${delivery}: ${text} in ${sessionId}`)
+      return { sessionId, clientMessageId: 'm-asked' }
+    },
     // As the real wait: it rejects once the call gives up, at once when it already has.
     agentHasIt: (_sessionId, _clientMessageId, signal) => {
       const gaveUp = () => handedOver.reject(new Error('gave up'))
@@ -77,6 +81,21 @@ describe('voice dial: the bridge command', () => {
     ).toBe('own-chat')
     expect(seen.sends).toEqual([])
     expect(seen.ownChats).toEqual(['/urun-live bridge ws://x ana'])
+  })
+
+  it('runs the call in the chat its link was asked from, mid-turn or not (item 3888)', async () => {
+    const { chat, seen, handedOver } = chats({ busy: true })
+    handedOver.resolve()
+    expect(
+      await startBridgeCommand(
+        chat,
+        '/urun-live bridge ws://x ana',
+        new AbortController().signal,
+        'thread-chat'
+      )
+    ).toBe('thread-chat')
+    expect(seen.sends).toEqual(['queue: /urun-live bridge ws://x ana in thread-chat'])
+    expect(seen.ownChats).toEqual([])
   })
 
   it('takes back a command the call gave up on, so it never runs after the call (item 3888)', async () => {

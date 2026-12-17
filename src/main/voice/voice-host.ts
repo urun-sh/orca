@@ -39,8 +39,8 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
   routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,
-    startBridge: (botId, url, by, signal) =>
-      startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`, signal),
+    startBridge: (botId, url, by, signal, chat) =>
+      startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`, signal, chat),
     setComputer: async (botId, sessionId, on) => {
       // Lazy for the same reason as startBridgeInChat's.
       const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
@@ -73,12 +73,13 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
   return routes
 }
 
-/** `startBridgeCommand` on the bot's real chats. */
+/** `startBridgeCommand` on the bot's real chats: `chat` when the call was asked for from one. */
 async function startBridgeInChat(
   runtime: OrcaRuntimeService,
   botId: string,
   command: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  chat?: string
 ): Promise<string> {
   // Loaded on the first call: the runtime listener starts without the chat machinery.
   const [
@@ -115,6 +116,12 @@ async function startBridgeInChat(
           await chatSession
             .runtimeBotChats(runtime)
             .sendToChat(botId, text, undefined, undefined, delivery)
+        ),
+      sendToSession: async (sessionId, text, delivery) =>
+        chatThatTookIt(
+          await chatSession
+            .runtimeBotChats(runtime)
+            .sendToSession(botId, sessionId, text, undefined, undefined, delivery)
         ),
       agentHasIt: async (sessionId, clientMessageId, gaveUp) => {
         const host = await chatSession.requireStructuredHost(runtime)
@@ -165,7 +172,8 @@ async function startBridgeInChat(
       }
     },
     command,
-    signal
+    signal,
+    chat
   )
 }
 
@@ -175,10 +183,12 @@ export function setVoiceListener(wsEndpoint: string | null): void {
 }
 
 /** A call link for one bot, its call already dialing: the panel's page URL with the warm call's id.
- *  `transcriptTo` gets the call's words once the link's call starts. */
+ *  The call runs in `chat`, the chat that asked for the link; `transcriptTo` gets the call's words
+ *  once the link's call starts. */
 export async function voiceCallLink(
   bot: { id: string; name: string },
   user: string,
+  chat: string,
   transcriptTo?: VoiceTranscriptThread
 ): Promise<{ url: string; expiresAt: string }> {
   if (!routes) {
@@ -186,7 +196,7 @@ export async function voiceCallLink(
   }
   const panel = { origin: adminOrigin(), botToken: adminBotToken() }
   const link = await mintVoiceCallLink(panel, { botId: bot.id, botName: bot.name, user })
-  const warm = await routes.prewarm(link.grant, bot.id)
+  const warm = await routes.prewarm(link.grant, bot.id, chat)
   if (warm.status !== 202) {
     throw new Error(`could not dial ${bot.name} ahead of the call: ${warm.body.error}`)
   }
