@@ -39,8 +39,8 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
   routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,
-    startBridge: (botId, url, by, signal) =>
-      startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`, signal),
+    startBridge: (botId, url, by, signal, chat) =>
+      startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`, signal, chat),
     setComputer: async (botId, sessionId, on) => {
       // Lazy for the same reason as startBridgeInChat's.
       const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
@@ -49,7 +49,9 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
       ])
       const text = `/computer ${on ? 'on' : 'off'}`
       const chats = runtimeBotChats(runtime)
-      chatThatTookIt(await chats.sendToSession(botId, sessionId, text, undefined, undefined, 'now'))
+      chatThatTookIt(
+        await chats.sendToSession(botId, sessionId, text, undefined, 'voice-call', 'now')
+      )
     },
     restartAgent: async (sessionId) => {
       // Lazy for the same reason as startBridgeInChat's.
@@ -78,7 +80,9 @@ async function startBridgeInChat(
   runtime: OrcaRuntimeService,
   botId: string,
   command: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  /** The chat the call belongs to; absent, the Home Chat or a chat of the bot's own. */
+  chat?: string
 ): Promise<string> {
   // Loaded on the first call: the runtime listener starts without the chat machinery.
   const [
@@ -110,12 +114,15 @@ async function startBridgeInChat(
         })
         return { sessionId, clientMessageId }
       },
-      send: async (text, delivery) =>
-        chatThatTookIt(
-          await chatSession
-            .runtimeBotChats(runtime)
-            .sendToChat(botId, text, undefined, undefined, delivery)
-        ),
+      // Orca's own line, never the owner's: a Slack thread's chat does not post it to the thread.
+      send: async (text, delivery, to) => {
+        const chats = chatSession.runtimeBotChats(runtime)
+        return chatThatTookIt(
+          to
+            ? await chats.sendToSession(botId, to, text, undefined, 'voice-call', delivery)
+            : await chats.sendToChat(botId, text, 'voice-call', undefined, delivery)
+        )
+      },
       agentHasIt: async (sessionId, clientMessageId, gaveUp) => {
         const host = await chatSession.requireStructuredHost(runtime)
         // The dial gives up at the token's 30 s through `gaveUp`; the budget only bounds the waiter.
@@ -165,7 +172,8 @@ async function startBridgeInChat(
       }
     },
     command,
-    signal
+    signal,
+    chat
   )
 }
 
@@ -174,11 +182,13 @@ export function setVoiceListener(wsEndpoint: string | null): void {
   listenerPort = wsEndpoint ? Number(new URL(wsEndpoint).port) || null : null
 }
 
-/** A call link for one bot, its call already dialing: the panel's page URL with the warm call's id.
- *  `transcriptTo` gets the call's words once the link's call starts. */
+/** A call link for one bot, its call already dialing in `chat`, the chat that asked for the link:
+ *  the panel's page URL with the warm call's id. `transcriptTo` gets the call's words once the
+ *  link's call starts. */
 export async function voiceCallLink(
   bot: { id: string; name: string },
   user: string,
+  chat: string,
   transcriptTo?: VoiceTranscriptThread
 ): Promise<{ url: string; expiresAt: string }> {
   if (!routes) {
@@ -186,7 +196,7 @@ export async function voiceCallLink(
   }
   const panel = { origin: adminOrigin(), botToken: adminBotToken() }
   const link = await mintVoiceCallLink(panel, { botId: bot.id, botName: bot.name, user })
-  const warm = await routes.prewarm(link.grant, bot.id)
+  const warm = await routes.prewarm(link.grant, bot.id, chat)
   if (warm.status !== 202) {
     throw new Error(`could not dial ${bot.name} ahead of the call: ${warm.body.error}`)
   }

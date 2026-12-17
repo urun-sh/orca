@@ -31,8 +31,16 @@ export type AgentJournalBotMessageFields = {
    *  notice row. `card-answer` is an owner's click on a setup card: the card's receipt is its only
    *  visible part. `took-over` is Orca's turn handing the bot a workspace, drawn from `tookOver`.
    *  `automation-run` is a bot automation's run, drawn from `automationRun` as the automation's row.
-   *  Host-written, like `from`. */
-  origin?: 'connector' | 'bot-created' | 'card-answer' | 'took-over' | 'automation-run'
+   *  `voice-call` is a line Orca types to run a voice call in the chat (`/urun-live bridge`,
+   *  `/computer`), drawn as an ordinary message but never the owner's, so a Slack thread's chat never
+   *  posts it to the thread. Host-written, like `from`. */
+  origin?:
+    | 'connector'
+    | 'bot-created'
+    | 'card-answer'
+    | 'took-over'
+    | 'automation-run'
+    | 'voice-call'
   /** Beside `automation-run`: the run as delivered. Host-written, never sent to the agent. */
   automationRun?: AutomationRunMessage
   /** Beside `took-over`: the workspace and the owner's goal, for the chat's divider. Host-written. */

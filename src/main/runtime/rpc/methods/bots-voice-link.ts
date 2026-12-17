@@ -109,6 +109,12 @@ export const BOT_VOICE_LINK_METHOD = defineMethod({
     if (!bot) {
       throw new InvalidArgumentError("Run this from a bot's chat.")
     }
-    return voiceCallLink(bot, user, threadTranscript(runtime, bot.id, callerSessionId))
+    // The call runs in the chat that asked for its link, with that chat's context and tools.
+    return voiceCallLink(
+      bot,
+      user,
+      callerSessionId,
+      threadTranscript(runtime, bot.id, callerSessionId)
+    )
   }
 })

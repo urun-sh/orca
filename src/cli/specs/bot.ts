@@ -127,7 +127,7 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
       'Run it from a Slack thread when someone asks to talk (for example "let\'s talk"), and post the link in the thread.',
       '--user names who the link is for: their email when you have it, else their Slack display name or user id as given.',
       'Your call starts dialing at once, so the link answers fast. It works once, for 10 minutes, for whoever opens it.',
-      'The call runs in your own chat through urun-live; keep your answers short and speakable.'
+      'The call runs in this chat, the one that ran the command, through urun-live, once your turn here ends; keep your answers short and speakable.'
     ]
   },
   {

@@ -30,6 +30,8 @@ export class VoiceWarm {
   constructor(
     readonly botId: string,
     readonly grant: string,
+    /** The chat the call belongs to, which runs it, at the warm dial and a redial at pickup alike. */
+    readonly chat: string | undefined,
     now: number,
     onExpire: () => void,
     ttlMs = VOICE_WARM_TTL_MS
@@ -136,11 +138,13 @@ export class VoiceWarms {
     private readonly ttlMs = VOICE_WARM_TTL_MS
   ) {}
 
-  /** A new warm for `botId`, the one this call grant already made, or why not. */
+  /** A new warm for `botId`, the one this call grant already made, or why not. `chat`: the chat the
+   *  call belongs to. */
   open(
     botId: string,
     grant: string,
-    callGrant: boolean
+    callGrant: boolean,
+    chat?: string
   ): VoiceWarm | 'this call link was already used' {
     const earlier = this.#byGrant.get(grant)
     if (callGrant && earlier) {
@@ -150,6 +154,7 @@ export class VoiceWarms {
     const warm: VoiceWarm = new VoiceWarm(
       botId,
       grant,
+      chat,
       this.now(),
       () => this.#forget(warm),
       this.ttlMs
