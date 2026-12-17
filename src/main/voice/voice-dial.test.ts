@@ -15,9 +15,9 @@ function chats({ busy }: { busy: boolean }) {
       seen.ownChats.push(text)
       return { sessionId: 'own-chat', clientMessageId: 'm-own' }
     },
-    send: async (text, delivery) => {
-      seen.sends.push(`${delivery}: ${text}`)
-      return { sessionId: 'home-chat', clientMessageId: 'm-home' }
+    send: async (text, delivery, to) => {
+      seen.sends.push(to ? `${delivery} to ${to}: ${text}` : `${delivery}: ${text}`)
+      return { sessionId: to ?? 'home-chat', clientMessageId: 'm-home' }
     },
     // As the real wait: it rejects once the call gives up, at once when it already has.
     agentHasIt: (_sessionId, _clientMessageId, signal) => {
@@ -77,6 +77,26 @@ describe('voice dial: the bridge command', () => {
     ).toBe('own-chat')
     expect(seen.sends).toEqual([])
     expect(seen.ownChats).toEqual(['/urun-live bridge ws://x ana'])
+  })
+
+  it('runs a call in the chat its link was asked from, never the Home Chat or a chat of its own (item 3888)', async () => {
+    // Item 3888: a link asked for in a Slack thread's chat ran its call in the Home Chat, which had
+    // none of the thread's context, and the thread's chat had no call to drive.
+    for (const busy of [false, true]) {
+      const { chat, seen, handedOver } = chats({ busy })
+      handedOver.resolve()
+      expect(
+        await startBridgeCommand(
+          chat,
+          '/urun-live bridge ws://x ana',
+          new AbortController().signal,
+          'thread-chat'
+        )
+      ).toBe('thread-chat')
+      // Queued behind the turn that asked for the link, as a new prompt.
+      expect(seen.sends).toEqual(['queue to thread-chat: /urun-live bridge ws://x ana'])
+      expect(seen.ownChats).toEqual([])
+    }
   })
 
   it('takes back a command the call gave up on, so it never runs after the call (item 3888)', async () => {

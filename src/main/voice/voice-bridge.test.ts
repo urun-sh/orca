@@ -172,6 +172,66 @@ describe('voice bridge', () => {
     })
   })
 
+  it('dials the chat a call link was asked from, ahead of the call and again at pickup (item 3888)', async () => {
+    // Item 3888: a link asked for in a Slack thread's chat ran its call in the Home Chat.
+    const chats: (string | undefined)[] = []
+    let port = 0
+    const routes = createVoiceRoutes({
+      bridges: new VoiceBridges(),
+      listenerPort: () => port,
+      startBridge: async (_botId, url, _by, _signal, chat) => {
+        chats.push(chat)
+        const extension = new WsClient(url)
+        // The warm dial's bot leaves before pickup; the pickup dials again.
+        const frame =
+          chats.length === 1
+            ? { type: 'ended', reason: 'uRun Live failed to start: 401' }
+            : { type: 'ready', sessionId: 's-2' }
+        extension.on('open', () => extension.send(JSON.stringify(frame)))
+        return chat ?? 'home-chat'
+      },
+      setComputer: async () => {},
+      // Mid-turn: the warm dial is not retried, so it fails before pickup.
+      restartAgent: async () => false,
+      admin: {
+        enabled: () => true,
+        verify: async () => ({ by: 'ana@urun.sh', kind: 'call' as const }),
+        origin: () => 'https://admin.urun.sh',
+        bots: () => [{ id: 'bot-1', name: 'Ada' }]
+      }
+    })
+    const server = createServer()
+    server.on('upgrade', (request, socket, head) => routes.upgrade(request, socket, head))
+    const listening = Promise.withResolvers<void>()
+    server.listen(0, '127.0.0.1', listening.resolve)
+    await listening.promise
+    port = (server.address() as AddressInfo).port
+    const warm = await routes.prewarm('c1', 'bot-1', 'thread-chat')
+    if (warm.status !== 202) {
+      throw new Error(warm.body.error)
+    }
+    await expect.poll(() => chats).toEqual(['thread-chat'])
+    const browser = new WsClient(`ws://127.0.0.1:${port}/voice/call`, {
+      headers: { origin: 'https://admin.urun.sh' }
+    })
+    const ready = Promise.withResolvers<void>()
+    browser.on('message', (data) => {
+      if (JSON.parse(String(data)).type === 'ready') {
+        ready.resolve()
+      }
+    })
+    browser.on('open', () =>
+      browser.send(
+        JSON.stringify({ type: 'start', grant: 'c1', botId: 'bot-1', warmId: warm.body.warmId })
+      )
+    )
+    await ready.promise
+    expect(chats).toEqual(['thread-chat', 'thread-chat'])
+    browser.terminate()
+    routes.close()
+    server.close()
+  })
+
   it('keeps a quiet call up while the caller answers pings, and hangs up the bot once it stops', async () => {
     const { browser, bot, close } = await liveCall()
     let botOpen = true
