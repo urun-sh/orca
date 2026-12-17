@@ -2,19 +2,47 @@
 // join and its live session to start, and restart an idle agent once when its extension fails the start.
 import type { RawData, WebSocket } from 'ws'
 import { parseBridgeFrame } from './voice-call-liveness'
-import type { VoiceBridges } from './voice-bridge'
+import { VOICE_BRIDGE_TTL_MS, type VoiceBridges } from './voice-bridge'
 import { holdCallHost } from './voice-call-hosts'
 
 export type VoiceDialDeps = {
   bridges: VoiceBridges
   /** Asks a chat of the bot to run `/urun-live bridge <url> <by>`; resolves with that chat's session
-   *  id once its agent has the command, rejects when the chat refuses. */
-  startBridge: (botId: string, url: string, by: string) => Promise<string>
+   *  id once its agent has the command, rejects when the chat refuses or `signal` aborts (the call
+   *  gave up on the chat). */
+  startBridge: (botId: string, url: string, by: string, signal: AbortSignal) => Promise<string>
   /** Types `/computer on|off` into the chat running the call; rejects when the chat refuses. */
   setComputer: (botId: string, sessionId: string, on: boolean) => Promise<void>
   /** Stops the agent of the chat that took the bridge unless it is mid-turn, so the next bridge
    *  command starts one with the extensions on disk now; false when it was left running. */
   restartAgent: (sessionId: string) => Promise<boolean>
+}
+
+/** A bot's chats as the bridge command needs them. */
+export type BridgeChat = {
+  /** Whether the bot's Home Chat is mid-turn. */
+  busy: () => boolean
+  /** Starts a chat of the bot's own whose first prompt is `text`. */
+  startOwnChat: (text: string) => Promise<{ sessionId: string; clientMessageId: string }>
+  /** Sends `text` to the Home Chat. */
+  send: (text: string, delivery: 'queue') => Promise<{ sessionId: string; clientMessageId: string }>
+  /** Resolves once the chat's host has handed the send to its agent; rejects when `signal` aborts
+   *  or the send cannot get there. */
+  agentHasIt: (sessionId: string, clientMessageId: string, signal: AbortSignal) => Promise<void>
+}
+
+/** Has one of the bot's chats run `command`, and resolves with that chat once its agent has it.
+ *  The Home Chat takes it as a new prompt, never a steer: a steer the host accepted as a turn ended
+ *  stayed with the host until the chat's next send (item 3888, 06:43:33Z to 06:57:03Z). A busy Home
+ *  Chat would run it only after its turn, so the call starts a chat of its own. */
+export async function startBridgeCommand(
+  chat: BridgeChat,
+  command: string,
+  signal: AbortSignal
+): Promise<string> {
+  const sent = chat.busy() ? await chat.startOwnChat(command) : await chat.send(command, 'queue')
+  await chat.agentHasIt(sent.sessionId, sent.clientMessageId, signal)
+  return sent.sessionId
 }
 
 /** Whoever waits for the bot: a caller's socket, or a warm call no one has picked up yet. */
@@ -114,12 +142,28 @@ export async function dialBot(
     const bridge = deps.bridges.mint()
     const off = dialer.onGone(bridge.cancel)
     let host: string
+    // The chat gets the token's 30 s to hand its agent the command; past that the caller calls again
+    // instead of waiting behind it (item 3888: twelve minutes behind a send the host held).
+    const taking = new AbortController()
+    const offTaking = dialer.onGone(() => taking.abort())
+    const budget = setTimeout(() => taking.abort(), VOICE_BRIDGE_TTL_MS)
+    budget.unref?.()
+    const gaveUp = Promise.withResolvers<never>()
+    taking.signal.addEventListener(
+      'abort',
+      () => gaveUp.reject(new Error(`${bot.name} did not take the call within 30 s; call again`)),
+      { once: true }
+    )
     try {
-      host = await deps.startBridge(bot.id, `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`, by)
+      const url = `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`
+      host = await Promise.race([deps.startBridge(bot.id, url, by, taking.signal), gaveUp.promise])
     } catch (error) {
       bridge.cancel()
       off()
       return { failed: error instanceof Error ? error.message : String(error) }
+    } finally {
+      clearTimeout(budget)
+      offTaking()
     }
     // The 30 s start now: until the chat handed its agent the command, it may wait behind a turn.
     bridge.arm()

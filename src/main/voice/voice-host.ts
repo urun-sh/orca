@@ -4,9 +4,10 @@ import { OWNER_ACTS_FOR } from '../../shared/bots/bot-acts-for'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
 import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
-import { VoiceBridges } from './voice-bridge'
+import { VOICE_BRIDGE_TTL_MS, VoiceBridges } from './voice-bridge'
 import { releaseMailWhenCallsEnd } from './voice-call-mail-hold'
 import type { VoiceTranscriptThread } from './voice-call-transcript'
+import { startBridgeCommand } from './voice-dial'
 import { createVoiceRoutes, type VoiceRoutes } from './voice-routes'
 
 let listenerPort: number | null = null
@@ -38,7 +39,8 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
   routes = createVoiceRoutes({
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,
-    startBridge: (botId, url, by) => startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`),
+    startBridge: (botId, url, by, signal) =>
+      startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`, signal),
     setComputer: async (botId, sessionId, on) => {
       // Lazy for the same reason as startBridgeInChat's.
       const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
@@ -71,52 +73,57 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
   return routes
 }
 
-/** Has one of the bot's chats run `command`, and resolves with that chat once its agent has it, so
- *  the bridge token's 30 s start then. The Home Chat takes it unless it is mid-turn: a busy chat
- *  hands the command over only after its turn ends, so the call starts a chat of its own. */
+/** `startBridgeCommand` on the bot's real chats. */
 async function startBridgeInChat(
   runtime: OrcaRuntimeService,
   botId: string,
-  command: string
+  command: string,
+  signal: AbortSignal
 ): Promise<string> {
   // Loaded on the first call: the runtime listener starts without the chat machinery.
-  const [chatSession, { botTurns, chatThatTookIt }, { mintAgentSessionOperationId }, settlement] =
+  const [chatSession, { botTurns, chatThatTookIt }, { mintAgentSessionOperationId }] =
     await Promise.all([
       import('../bots/bot-chat-session'),
       import('../bots/bot-automation-sessions'),
-      import('../runtime/orchestration/mailbox/structured-pointer/structured-pointer-operation-id'),
-      import('../native-chat/agent-session-wire/delivery/structured-agent-session-send-settlement')
+      import('../runtime/orchestration/mailbox/structured-pointer/structured-pointer-operation-id')
     ])
   const bot = runtime.bots.list().find((entry) => entry.id === botId)
   if (!bot) {
     throw new Error('bot_not_found')
   }
-  let sent: { sessionId: string; clientMessageId: string }
-  if (bot.chatSessionId && botTurns.running(bot.chatSessionId)) {
-    const clientMessageId = mintAgentSessionOperationId(Date.now())
-    const sessionId = await chatSession.startBotSession(runtime, bot, {
-      message: { text: command, clientMessageId },
-      background: true,
-      // A caller is waiting: the call never queues behind the host's other new chats.
-      newChatAdmissionExempt: true,
-      actsFor: { actsFor: [...OWNER_ACTS_FOR] }
-    })
-    sent = { sessionId, clientMessageId }
-  } else {
-    const chats = chatSession.runtimeBotChats(runtime)
-    sent = chatThatTookIt(await chats.sendToChat(botId, command, undefined, undefined, 'now'))
-  }
-  const host = await chatSession.requireStructuredHost(runtime)
-  await host
-    .waitForSendSettlement(sent.sessionId, sent.clientMessageId, {
-      until: 'dispatched',
-      budgetMs: settlement.STRUCTURED_AGENT_SESSION_START_WAIT_MS
-    })
-    .catch((error: unknown) => {
-      // Unknown is not refused: the token's 30 s start now instead.
-      console.warn(`[voice] could not wait for ${bot.name}'s chat to take the call: ${String(error)}`)
-    })
-  return sent.sessionId
+  return startBridgeCommand(
+    {
+      busy: () => Boolean(bot.chatSessionId && botTurns.running(bot.chatSessionId)),
+      startOwnChat: async (text) => {
+        const clientMessageId = mintAgentSessionOperationId(Date.now())
+        const sessionId = await chatSession.startBotSession(runtime, bot, {
+          message: { text, clientMessageId },
+          background: true,
+          // A caller is waiting: the call never queues behind the host's other new chats.
+          newChatAdmissionExempt: true,
+          actsFor: { actsFor: [...OWNER_ACTS_FOR] }
+        })
+        return { sessionId, clientMessageId }
+      },
+      send: async (text, delivery) =>
+        chatThatTookIt(
+          await chatSession
+            .runtimeBotChats(runtime)
+            .sendToChat(botId, text, undefined, undefined, delivery)
+        ),
+      agentHasIt: async (sessionId, clientMessageId, gaveUp) => {
+        const host = await chatSession.requireStructuredHost(runtime)
+        // The dial gives up at the token's 30 s through `signal`; the budget only bounds the waiter.
+        await host.waitForSendSettlement(sessionId, clientMessageId, {
+          until: 'agent-has-it',
+          budgetMs: VOICE_BRIDGE_TTL_MS,
+          signal: gaveUp
+        })
+      }
+    },
+    command,
+    signal
+  )
 }
 
 /** The runtime listener's port, which the bot's urun-live extension dials on loopback. */
