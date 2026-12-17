@@ -7,10 +7,17 @@ import { holdCallHost } from './voice-call-hosts'
 
 export type VoiceDialDeps = {
   bridges: VoiceBridges
-  /** Asks a chat of the bot to run `/urun-live bridge <url> <by>`; resolves with that chat's session
-   *  id once its agent has the command, rejects when the chat refuses or `signal` aborts (the call
-   *  gave up on the chat). */
-  startBridge: (botId: string, url: string, by: string, signal: AbortSignal) => Promise<string>
+  /** Asks a chat of the bot to run `/urun-live bridge <url> <by>`: `chat` (a session id) when the
+   *  call was asked for from one, else the Home Chat. Resolves with the session id of the chat that
+   *  took it once its agent has the command, rejects when the chat refuses or `signal` aborts (the
+   *  call gave up on the chat). */
+  startBridge: (
+    botId: string,
+    url: string,
+    by: string,
+    signal: AbortSignal,
+    chat?: string
+  ) => Promise<string>
   /** Types `/computer on|off` into the chat running the call; rejects when the chat refuses. */
   setComputer: (botId: string, sessionId: string, on: boolean) => Promise<void>
   /** Stops the agent of the chat that took the bridge unless it is mid-turn, so the next bridge
@@ -24,8 +31,12 @@ export type BridgeChat = {
   busy: () => boolean
   /** Starts a chat of the bot's own whose first prompt is `text`. */
   startOwnChat: (text: string) => Promise<{ sessionId: string; clientMessageId: string }>
-  /** Sends `text` to the Home Chat. */
-  send: (text: string, delivery: 'queue') => Promise<{ sessionId: string; clientMessageId: string }>
+  /** Sends `text` to the chat `sessionId`, else to the Home Chat. */
+  send: (
+    text: string,
+    delivery: 'queue',
+    sessionId?: string
+  ) => Promise<{ sessionId: string; clientMessageId: string }>
   /** Resolves once the chat's host has handed the send to its agent; rejects when `signal` aborts
    *  or the send cannot get there. */
   agentHasIt: (sessionId: string, clientMessageId: string, signal: AbortSignal) => Promise<void>
@@ -34,16 +45,25 @@ export type BridgeChat = {
 }
 
 /** Has one of the bot's chats run `command`, and resolves with that chat once its agent has it.
- *  The Home Chat takes it as a new prompt, never a steer: a steer the host accepted as a turn ended
- *  stayed with the host until the chat's next send (item 3888, 06:43:33Z to 06:57:03Z). A busy Home
- *  Chat would run it only after its turn, so the call starts a chat of its own. When the wait fails
- *  (`signal` aborted: the call gave up), the command is taken back: run later, its token is dead. */
+ *  A call asked for from a chat runs in that chat, mid-turn or not, so it has that chat's context
+ *  and the chat can drive it (item 3888: a thread's call ran in the Home Chat). Otherwise the Home
+ *  Chat takes it. Either takes it as a new prompt, never a steer: a steer the host accepted as a turn
+ *  ended stayed with the host until the chat's next send (item 3888, 06:43:33Z to 06:57:03Z). A busy
+ *  Home Chat would run it only after its turn, so the call starts a chat of its own. When the wait
+ *  fails (`signal` aborted: the call gave up), the command is taken back: run later, its token is
+ *  dead. */
 export async function startBridgeCommand(
   chat: BridgeChat,
   command: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  askedFrom?: string
 ): Promise<string> {
-  const sent = chat.busy() ? await chat.startOwnChat(command) : await chat.send(command, 'queue')
+  const sent =
+    askedFrom !== undefined
+      ? await chat.send(command, 'queue', askedFrom)
+      : chat.busy()
+        ? await chat.startOwnChat(command)
+        : await chat.send(command, 'queue')
   try {
     await chat.agentHasIt(sent.sessionId, sent.clientMessageId, signal)
   } catch (error) {
@@ -140,10 +160,17 @@ function watchComputer(peer: WebSocket, set: (on: boolean) => void): void {
 
 export async function dialBot(
   deps: VoiceDialDeps,
-  call: { bot: { id: string; name: string }; by: string; port: number; label: string },
+  call: {
+    bot: { id: string; name: string }
+    by: string
+    port: number
+    label: string
+    /** The chat the call was asked for from, which runs it. */
+    chat?: string
+  },
   dialer: VoiceDialer
 ): Promise<VoiceDialResult> {
-  const { bot, by, port, label } = call
+  const { bot, by, port, label, chat } = call
   // A failure after the chat took the command names that chat, whose agent a retry restarts.
   type Joined = { peer: WebSocket } | { failed: string; host?: string }
   const join = async (): Promise<Joined> => {
@@ -164,7 +191,10 @@ export async function dialBot(
     )
     try {
       const url = `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`
-      host = await Promise.race([deps.startBridge(bot.id, url, by, taking.signal), gaveUp.promise])
+      host = await Promise.race([
+        deps.startBridge(bot.id, url, by, taking.signal, chat),
+        gaveUp.promise
+      ])
     } catch (error) {
       bridge.cancel()
       off()
