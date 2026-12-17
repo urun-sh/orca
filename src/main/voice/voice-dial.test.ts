@@ -3,7 +3,11 @@ import { VoiceBridges } from './voice-bridge'
 import { dialBot, startBridgeCommand, type BridgeChat, type VoiceDialer } from './voice-dial'
 
 function chats({ busy }: { busy: boolean }) {
-  const seen: { sends: string[]; ownChats: string[] } = { sends: [], ownChats: [] }
+  const seen: { sends: string[]; ownChats: string[]; withdrawn: string[] } = {
+    sends: [],
+    ownChats: [],
+    withdrawn: []
+  }
   const handedOver = Promise.withResolvers<void>()
   const chat: BridgeChat = {
     busy: () => busy,
@@ -15,7 +19,18 @@ function chats({ busy }: { busy: boolean }) {
       seen.sends.push(`${delivery}: ${text}`)
       return { sessionId: 'home-chat', clientMessageId: 'm-home' }
     },
-    agentHasIt: () => handedOver.promise
+    // As the real wait: it rejects once the call gives up, at once when it already has.
+    agentHasIt: (_sessionId, _clientMessageId, signal) => {
+      const gaveUp = () => handedOver.reject(new Error('gave up'))
+      if (signal.aborted) {
+        gaveUp()
+      }
+      signal.addEventListener('abort', gaveUp, { once: true })
+      return handedOver.promise
+    },
+    withdraw: async (sessionId, clientMessageId) => {
+      seen.withdrawn.push(`${sessionId}/${clientMessageId}`)
+    }
   }
   return { chat, seen, handedOver }
 }
@@ -62,6 +77,37 @@ describe('voice dial: the bridge command', () => {
     ).toBe('own-chat')
     expect(seen.sends).toEqual([])
     expect(seen.ownChats).toEqual(['/urun-live bridge ws://x ana'])
+  })
+
+  it('takes back a command the call gave up on, so it never runs after the call (item 3888)', async () => {
+    // Item 3888: commands the dials had given up on ran 12 minutes later, each on a dead token.
+    const { chat, seen } = chats({ busy: false })
+    const call = new AbortController()
+    const started = startBridgeCommand(chat, '/urun-live bridge ws://x ana', call.signal)
+    await Promise.resolve()
+    expect(seen.sends).toHaveLength(1)
+    call.abort()
+    await expect(started).rejects.toThrow('gave up')
+    expect(seen.withdrawn).toEqual(['home-chat/m-home'])
+  })
+
+  it('takes back a command whose send was still in flight when the call gave up', async () => {
+    const { chat, seen } = chats({ busy: false })
+    const sending = Promise.withResolvers<{ sessionId: string; clientMessageId: string }>()
+    chat.send = () => sending.promise
+    const call = new AbortController()
+    const started = startBridgeCommand(chat, '/urun-live bridge ws://x ana', call.signal)
+    call.abort()
+    sending.resolve({ sessionId: 'home-chat', clientMessageId: 'm-late' })
+    await expect(started).rejects.toThrow()
+    expect(seen.withdrawn).toEqual(['home-chat/m-late'])
+  })
+
+  it('takes back nothing once the agent has the command', async () => {
+    const { chat, seen, handedOver } = chats({ busy: false })
+    handedOver.resolve()
+    await startBridgeCommand(chat, '/urun-live bridge ws://x ana', new AbortController().signal)
+    expect(seen.withdrawn).toEqual([])
   })
 
   it('gives up on a chat that has not handed its agent the command within 30 s, and asks the caller to call again', async () => {

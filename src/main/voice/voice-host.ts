@@ -81,12 +81,17 @@ async function startBridgeInChat(
   signal: AbortSignal
 ): Promise<string> {
   // Loaded on the first call: the runtime listener starts without the chat machinery.
-  const [chatSession, { botTurns, chatThatTookIt }, { mintAgentSessionOperationId }] =
-    await Promise.all([
-      import('../bots/bot-chat-session'),
-      import('../bots/bot-automation-sessions'),
-      import('../runtime/orchestration/mailbox/structured-pointer/structured-pointer-operation-id')
-    ])
+  const [
+    chatSession,
+    { botTurns, chatThatTookIt },
+    { mintAgentSessionOperationId },
+    { structuredAgentSessionPayloadFingerprint }
+  ] = await Promise.all([
+    import('../bots/bot-chat-session'),
+    import('../bots/bot-automation-sessions'),
+    import('../runtime/orchestration/mailbox/structured-pointer/structured-pointer-operation-id'),
+    import('../../shared/agent-session/lifecycle/operations/structured-agent-session-mutation')
+  ])
   const bot = runtime.bots.list().find((entry) => entry.id === botId)
   if (!bot) {
     throw new Error('bot_not_found')
@@ -113,12 +118,50 @@ async function startBridgeInChat(
         ),
       agentHasIt: async (sessionId, clientMessageId, gaveUp) => {
         const host = await chatSession.requireStructuredHost(runtime)
-        // The dial gives up at the token's 30 s through `signal`; the budget only bounds the waiter.
-        await host.waitForSendSettlement(sessionId, clientMessageId, {
+        // The dial gives up at the token's 30 s through `gaveUp`; the budget only bounds the waiter.
+        const settled = await host.waitForSendSettlement(sessionId, clientMessageId, {
           until: 'agent-has-it',
           budgetMs: VOICE_BRIDGE_TTL_MS,
           signal: gaveUp
         })
+        // A card someone else withdrew or returned, or a refused send, never reaches the agent.
+        if (
+          !settled ||
+          'queued' in settled.value ||
+          settled.value.submission.dispatchState === 'rejected'
+        ) {
+          throw new Error(`${bot.name}'s chat did not hand the call to its agent`)
+        }
+      },
+      withdraw: async (sessionId, clientMessageId) => {
+        const host = await chatSession.requireStructuredHost(runtime)
+        const fence = host.deps.store.getConversation(sessionId)?.currentFence
+        const fields = { messageId: clientMessageId }
+        const result =
+          fence === undefined
+            ? null
+            : await host
+                .queuedMessageDelete(
+                  { callerKey: `bot-chat:${botId}` },
+                  {
+                    envelope: {
+                      sessionId,
+                      clientOperationId: mintAgentSessionOperationId(Date.now()),
+                      expectedRuntimeFence: fence,
+                      payloadFingerprint: structuredAgentSessionPayloadFingerprint({
+                        method: 'agentSession.queuedMessageDelete',
+                        sessionId,
+                        fields
+                      })
+                    },
+                    ...fields
+                  }
+                )
+                .catch(() => null)
+        // Handed over in the meantime, it runs and fails fast on its spent token.
+        if (!result?.ok || !result.value.deleted) {
+          console.warn(`[voice] could not take back ${bot.name}'s bridge command from ${sessionId}`)
+        }
       }
     },
     command,

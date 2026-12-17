@@ -29,19 +29,27 @@ export type BridgeChat = {
   /** Resolves once the chat's host has handed the send to its agent; rejects when `signal` aborts
    *  or the send cannot get there. */
   agentHasIt: (sessionId: string, clientMessageId: string, signal: AbortSignal) => Promise<void>
+  /** Takes the send back out of the chat's queue; a send already handed over stays. */
+  withdraw: (sessionId: string, clientMessageId: string) => Promise<void>
 }
 
 /** Has one of the bot's chats run `command`, and resolves with that chat once its agent has it.
  *  The Home Chat takes it as a new prompt, never a steer: a steer the host accepted as a turn ended
  *  stayed with the host until the chat's next send (item 3888, 06:43:33Z to 06:57:03Z). A busy Home
- *  Chat would run it only after its turn, so the call starts a chat of its own. */
+ *  Chat would run it only after its turn, so the call starts a chat of its own. When the wait fails
+ *  (`signal` aborted: the call gave up), the command is taken back: run later, its token is dead. */
 export async function startBridgeCommand(
   chat: BridgeChat,
   command: string,
   signal: AbortSignal
 ): Promise<string> {
   const sent = chat.busy() ? await chat.startOwnChat(command) : await chat.send(command, 'queue')
-  await chat.agentHasIt(sent.sessionId, sent.clientMessageId, signal)
+  try {
+    await chat.agentHasIt(sent.sessionId, sent.clientMessageId, signal)
+  } catch (error) {
+    await chat.withdraw(sent.sessionId, sent.clientMessageId)
+    throw error
+  }
   return sent.sessionId
 }
 
