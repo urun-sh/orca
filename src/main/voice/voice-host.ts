@@ -111,14 +111,18 @@ async function startBridgeInChat(
         })
         return { sessionId, clientMessageId }
       },
-      send: async (text, delivery, sessionId) => {
-        const chats = chatSession.runtimeBotChats(runtime)
-        return chatThatTookIt(
-          await (sessionId === undefined
-            ? chats.sendToChat(botId, text, undefined, undefined, delivery)
-            : chats.sendToSession(botId, sessionId, text, undefined, undefined, delivery))
-        )
-      },
+      send: async (text, delivery) =>
+        chatThatTookIt(
+          await chatSession
+            .runtimeBotChats(runtime)
+            .sendToChat(botId, text, undefined, undefined, delivery)
+        ),
+      sendToSession: async (sessionId, text, delivery) =>
+        chatThatTookIt(
+          await chatSession
+            .runtimeBotChats(runtime)
+            .sendToSession(botId, sessionId, text, undefined, undefined, delivery)
+        ),
       agentHasIt: async (sessionId, clientMessageId, gaveUp) => {
         const host = await chatSession.requireStructuredHost(runtime)
         // The dial gives up at the token's 30 s through `gaveUp`; the budget only bounds the waiter.

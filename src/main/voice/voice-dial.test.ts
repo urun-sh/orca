@@ -15,9 +15,13 @@ function chats({ busy }: { busy: boolean }) {
       seen.ownChats.push(text)
       return { sessionId: 'own-chat', clientMessageId: 'm-own' }
     },
-    send: async (text, delivery, sessionId) => {
-      seen.sends.push(`${delivery}: ${text}${sessionId ? ` in ${sessionId}` : ''}`)
-      return { sessionId: sessionId ?? 'home-chat', clientMessageId: 'm-home' }
+    send: async (text, delivery) => {
+      seen.sends.push(`${delivery}: ${text}`)
+      return { sessionId: 'home-chat', clientMessageId: 'm-home' }
+    },
+    sendToSession: async (sessionId, text, delivery) => {
+      seen.sends.push(`${delivery}: ${text} in ${sessionId}`)
+      return { sessionId, clientMessageId: 'm-asked' }
     },
     // As the real wait: it rejects once the call gives up, at once when it already has.
     agentHasIt: (_sessionId, _clientMessageId, signal) => {

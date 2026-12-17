@@ -31,11 +31,13 @@ export type BridgeChat = {
   busy: () => boolean
   /** Starts a chat of the bot's own whose first prompt is `text`. */
   startOwnChat: (text: string) => Promise<{ sessionId: string; clientMessageId: string }>
-  /** Sends `text` to the chat `sessionId`, else to the Home Chat. */
-  send: (
+  /** Sends `text` to the Home Chat. */
+  send: (text: string, delivery: 'queue') => Promise<{ sessionId: string; clientMessageId: string }>
+  /** Sends `text` to the bot's chat `sessionId`. */
+  sendToSession: (
+    sessionId: string,
     text: string,
-    delivery: 'queue',
-    sessionId?: string
+    delivery: 'queue'
   ) => Promise<{ sessionId: string; clientMessageId: string }>
   /** Resolves once the chat's host has handed the send to its agent; rejects when `signal` aborts
    *  or the send cannot get there. */
@@ -60,7 +62,7 @@ export async function startBridgeCommand(
 ): Promise<string> {
   const sent =
     askedFrom !== undefined
-      ? await chat.send(command, 'queue', askedFrom)
+      ? await chat.sendToSession(askedFrom, command, 'queue')
       : chat.busy()
         ? await chat.startOwnChat(command)
         : await chat.send(command, 'queue')
