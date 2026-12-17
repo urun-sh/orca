@@ -10,6 +10,7 @@ import {
   acpOverflowSessions
 } from './acp-overflow-sessions'
 import type { StructuredAgentSessionAdmissionEviction } from '../../../../../native-chat/agent-session-wire/termination/structured-agent-session-idle-sweep'
+import { readFileSync } from 'node:fs'
 
 /** Total live chat sessions the host runs before new chats wait for a free slot. */
 export const DEFAULT_NEW_CHAT_ADMISSION_CAP = 40
@@ -23,13 +24,33 @@ export const NEW_CHAT_ADMISSION_EVICT_IDLE_MS = 0
 /** After an eviction that freed nothing, the next waits this long; held agents are re-read then. */
 const NEW_CHAT_ADMISSION_EVICT_RETRY_MS = 5_000
 
-export function newChatAdmissionCap(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env[NEW_CHAT_ADMISSION_CAP_ENV]?.trim()
-  if (!raw) {
-    return DEFAULT_NEW_CHAT_ADMISSION_CAP
+/** A file holding the cap, read on every decision: changing it moves the cap with no restart (a
+ *  mounted ConfigMap key reaches the pod in about a minute). It wins over the env value; a missing,
+ *  blank or malformed file is ignored, so the env value (or the default) still applies. */
+export const NEW_CHAT_ADMISSION_CAP_FILE_ENV = 'ORCA_ACP_ADMISSION_CAP_FILE'
+
+function parseCap(raw: string | undefined): number | null {
+  const text = raw?.trim()
+  if (!text) {
+    return null
   }
-  const cap = Number(raw)
-  return Number.isSafeInteger(cap) && cap >= 0 ? cap : DEFAULT_NEW_CHAT_ADMISSION_CAP
+  const cap = Number(text)
+  return Number.isSafeInteger(cap) && cap >= 0 ? cap : null
+}
+
+export function newChatAdmissionCap(env: NodeJS.ProcessEnv = process.env): number {
+  const file = env[NEW_CHAT_ADMISSION_CAP_FILE_ENV]?.trim()
+  if (file) {
+    try {
+      const fromFile = parseCap(readFileSync(file, 'utf8'))
+      if (fromFile !== null) {
+        return fromFile
+      }
+    } catch {
+      // Unreadable: fall through to the env value.
+    }
+  }
+  return parseCap(env[NEW_CHAT_ADMISSION_CAP_ENV]) ?? DEFAULT_NEW_CHAT_ADMISSION_CAP
 }
 
 /**
