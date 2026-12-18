@@ -1,4 +1,4 @@
-// `orca bot meet-join` / `meet-leave`: this bot joins a Google Meet by voice, or hangs up.
+// `orca bot join` / `leave`: this bot joins a meeting by voice, or hangs up.
 import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { getRequiredStringFlag } from '../arguments/flags'
 import type { CommandHandler } from '../dispatch/dispatch'
@@ -14,9 +14,9 @@ function callerSession(): string {
   return callerSessionId
 }
 
-export const BOT_MEET_HANDLERS: Record<string, CommandHandler> = {
-  'bot meet-join': async ({ flags, client, json }) => {
-    const joining = await callBots<{ url: string; state: string }>(client, 'bots.meetJoin', {
+export const BOT_JOIN_HANDLERS: Record<string, CommandHandler> = {
+  'bot join': async ({ flags, client, json }) => {
+    const joining = await callBots<{ url: string; state: string }>(client, 'bots.join', {
       callerSessionId: callerSession(),
       url: getRequiredStringFlag(flags, 'url')
     })
@@ -27,8 +27,8 @@ export const BOT_MEET_HANDLERS: Record<string, CommandHandler> = {
         `Joining ${value.url}. Orca posts how it goes in this thread; someone in the meeting has to let you in.`
     )
   },
-  'bot meet-leave': async ({ client, json }) => {
-    const result = await callBots<{ left: boolean }>(client, 'bots.meetLeave', {
+  'bot leave': async ({ client, json }) => {
+    const result = await callBots<{ left: boolean }>(client, 'bots.leave', {
       callerSessionId: callerSession()
     })
     printResult(result, json, (value) =>
