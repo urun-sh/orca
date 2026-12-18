@@ -66,6 +66,40 @@ describe('call transcripts', () => {
     ])
   })
 
+  it("post a joined meeting's chat messages, the bot's own as the bot, between the spoken turns", async () => {
+    vi.useFakeTimers({ now: new Date('2026-07-01T21:00:00Z') })
+    const bridge = new EventEmitter()
+    const sent: string[] = []
+    postCallTranscript(
+      bridge as unknown as WebSocket,
+      { label: 'call', caller: 'keegan', botName: 'CEO' },
+      {
+        post: async (text) => {
+          sent.push(text)
+        },
+        attach: async () => {}
+      },
+      60_000
+    )
+    const chat = (frame: Record<string, unknown>): void => {
+      bridge.emit(
+        'message',
+        Buffer.from(JSON.stringify({ type: 'meeting-chat', at: 1, ...frame })),
+        false
+      )
+    }
+    bridge.emit('message', Buffer.from(said('you', 'Can you share the')), false)
+    chat({ from: 'Ada', text: 'what is the repo?' })
+    bridge.emit('message', Buffer.from(said('you', ' repo?')), false)
+    chat({ from: 'You', text: 'https://github.com/urun-sh/urun-live', self: true })
+    bridge.emit('message', Buffer.from(said('bot', 'It is in the chat.')), false)
+    bridge.emit('close')
+    await vi.runAllTimersAsync()
+    expect(sent).toEqual([
+      'keegan: Can you share the\nAda in the meeting chat: what is the repo?\nkeegan: repo?\nCEO in the meeting chat: https://github.com/urun-sh/urun-live\nCEO: It is in the chat.'
+    ])
+  })
+
   it('split a batch into posts under the cap without losing or reordering a word', () => {
     const lines = [
       ...Array.from({ length: 40 }, (_, at) => `CEO: point ${at} ${'and more '.repeat(20)}`),
