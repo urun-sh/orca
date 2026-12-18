@@ -2,8 +2,12 @@
 // join and its live session to start, and restart an idle agent once when its extension fails the start.
 import type { RawData, WebSocket } from 'ws'
 import { parseBridgeFrame } from './voice-call-liveness'
-import { VOICE_BRIDGE_TTL_MS, type VoiceBridges } from './voice-bridge'
+import type { VoiceBridges } from './voice-bridge'
 import { holdCallHost } from './voice-call-hosts'
+
+/** How long a chat gets to hand its agent the bridge command: a cold agent takes up to ~42 s to its
+ *  first reply, so the 30 s token TTL failed calls a new chat would have taken. */
+export const VOICE_TAKE_CALL_MS = 90_000
 
 export type VoiceDialDeps = {
   bridges: VoiceBridges
@@ -192,16 +196,16 @@ export async function dialBot(
     const bridge = deps.bridges.mint()
     const off = dialer.onGone(bridge.cancel)
     let host: string
-    // The chat gets the token's 30 s to hand its agent the command; past that the caller calls again
-    // instead of waiting behind it (item 3888: twelve minutes behind a send the host held).
+    // The chat gets 90 s to hand its agent the command; past that the caller calls again instead of
+    // waiting behind it (item 3888: twelve minutes behind a send the host held).
     const taking = new AbortController()
     const offTaking = dialer.onGone(() => taking.abort())
-    const budget = setTimeout(() => taking.abort(), VOICE_BRIDGE_TTL_MS)
+    const budget = setTimeout(() => taking.abort(), VOICE_TAKE_CALL_MS)
     budget.unref?.()
     const gaveUp = Promise.withResolvers<never>()
     taking.signal.addEventListener(
       'abort',
-      () => gaveUp.reject(new Error(`${bot.name} did not take the call within 30 s; call again`)),
+      () => gaveUp.reject(new Error(`${bot.name} did not take the call within 90 s; call again`)),
       { once: true }
     )
     try {

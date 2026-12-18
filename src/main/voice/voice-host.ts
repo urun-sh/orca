@@ -4,7 +4,7 @@ import { OWNER_ACTS_FOR } from '../../shared/bots/bot-acts-for'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { WebSocketTransportRoutes } from '../runtime/rpc/transports/websocket/ws-transport-routes'
 import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
-import { VOICE_BRIDGE_TTL_MS, VoiceBridges } from './voice-bridge'
+import { VoiceBridges } from './voice-bridge'
 import { releaseMailWhenCallsEnd } from './voice-call-mail-hold'
 import type { VoiceTranscriptThread } from './voice-call-transcript'
 import {
@@ -13,7 +13,8 @@ import {
   startBridgeCommand,
   type VoiceDialDeps,
   type VoiceDialer,
-  type VoiceDialResult
+  type VoiceDialResult,
+  VOICE_TAKE_CALL_MS
 } from './voice-dial'
 import { createVoiceRoutes, type VoiceRoutes, type VoiceRoutesDeps } from './voice-routes'
 
@@ -143,10 +144,10 @@ async function startBridgeInChat(
         ),
       agentHasIt: async (sessionId, clientMessageId, gaveUp) => {
         const host = await chatSession.requireStructuredHost(runtime)
-        // The dial gives up at the token's 30 s through `gaveUp`; the budget only bounds the waiter.
+        // The dial gives up at its 90 s through `gaveUp`; the budget only bounds the waiter.
         const settled = await host.waitForSendSettlement(sessionId, clientMessageId, {
           until: 'agent-has-it',
-          budgetMs: VOICE_BRIDGE_TTL_MS,
+          budgetMs: VOICE_TAKE_CALL_MS,
           signal: gaveUp
         })
         // A card someone else withdrew or returned, or a refused send, never reaches the agent.

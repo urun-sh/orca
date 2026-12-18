@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import type { IncomingMessage } from 'node:http'
+import type { WebSocket } from 'ws'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VoiceBridges } from './voice-bridge'
 import { dialBot, startBridgeCommand, type BridgeChat, type VoiceDialer } from './voice-dial'
@@ -129,7 +132,7 @@ describe('voice dial: the bridge command', () => {
     expect(seen.withdrawn).toEqual([])
   })
 
-  it('gives up on a chat that has not handed its agent the command within 30 s, and asks the caller to call again', async () => {
+  it('gives up on a chat that has not handed its agent the command within 90 s, and asks the caller to call again', async () => {
     vi.useFakeTimers()
     const bridges = new VoiceBridges()
     let gaveUp: AbortSignal | undefined
@@ -151,13 +154,54 @@ describe('voice dial: the bridge command', () => {
     )
     let result: Awaited<typeof dialed> | undefined
     void dialed.then((value) => (result = value))
-    await vi.advanceTimersByTimeAsync(29_000)
+    await vi.advanceTimersByTimeAsync(89_000)
     expect(result).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(result).toEqual({ failed: 'Ada did not take the call within 30 s; call again' })
+    expect(result).toEqual({ failed: 'Ada did not take the call within 90 s; call again' })
     // The chat's wait is aborted, and only one dial was tried: a restart cannot
     // help a chat that never took the command.
     expect(gaveUp?.aborted).toBe(true)
     expect(tokens).toHaveLength(1)
+  })
+
+  it('connects a call whose new chat takes 45 s to hand its cold agent the command', async () => {
+    vi.useFakeTimers()
+    const bridges = new VoiceBridges()
+    const peer = Object.assign(new EventEmitter(), {
+      OPEN: 1,
+      readyState: 1,
+      send: () => {},
+      close: () => {}
+    }) as unknown as WebSocket
+    const dialed = dialBot(
+      {
+        bridges,
+        // 17:22:09Z: a cold omp start took up to 42 s to its first reply; the 30 s budget refused it.
+        startBridge: (_botId, url) => {
+          const took = Promise.withResolvers<string>()
+          setTimeout(() => {
+            const request = {
+              url: new URL(url).pathname,
+              headers: {},
+              socket: { remoteAddress: '127.0.0.1' }
+            }
+            bridges.claim(request as unknown as IncomingMessage)?.(peer)
+            took.resolve('call-chat')
+          }, 45_000)
+          return took.promise
+        },
+        setComputer: async () => {},
+        restartAgent: async () => true
+      },
+      { bot: { id: 'bot-1', name: 'Ada' }, by: 'ana@urun.sh', port: 1, label: 'test' },
+      quietDialer()
+    )
+    let result: Awaited<typeof dialed> | undefined
+    void dialed.then((value) => (result = value))
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(result).toBeUndefined()
+    peer.emit('message', Buffer.from(JSON.stringify({ type: 'ready', sessionId: 's-1' })), false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(result).toEqual({ peer })
   })
 })

@@ -1,5 +1,5 @@
 // One bot's Zulip event queue: registered, long-polled, and registered again when Zulip drops it.
-import { ZulipError } from './zulip-api'
+import { ZULIP_POLL_DEADLINE_MS, ZULIP_TIMEOUT, ZulipError } from './zulip-api'
 import type { ZulipMessage } from './zulip-conversation-key'
 import type { ZulipBotUser } from './zulip-roster'
 
@@ -44,7 +44,8 @@ export async function listenToZulipQueue(
         'GET',
         '/events',
         { queue_id: queue.id, last_event_id: queue.last },
-        signal
+        signal,
+        ZULIP_POLL_DEADLINE_MS
       )
       delay = ZULIP_RETRY_MIN_MS
       for (const event of events) {
@@ -62,7 +63,12 @@ export async function listenToZulipQueue(
         queue = null
         continue
       }
-      console.warn(`[zulip] ${user.fullName}'s queue failed; trying again`, error)
+      // A poll past its deadline sat on a dead socket: the same queue is polled again on a new one.
+      if (error instanceof ZulipError && error.code === ZULIP_TIMEOUT) {
+        console.warn(`[zulip] ${user.fullName}'s poll timed out; reconnecting`)
+      } else {
+        console.warn(`[zulip] ${user.fullName}'s queue failed; trying again`, error)
+      }
       await zulipBackoff(delay, signal)
       delay = Math.min(delay * 2, ZULIP_RETRY_MAX_MS)
     }

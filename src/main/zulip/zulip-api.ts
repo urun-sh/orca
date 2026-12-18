@@ -9,6 +9,14 @@ export type ZulipLogin = { email: string; apiKey: string }
 type Params = Record<string, string | number | boolean | object | undefined>
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 
+/** A call's whole deadline: a dead tunnel answers nothing, and a call without one waits forever. */
+export const ZULIP_CALL_DEADLINE_MS = 30_000
+/** GET /events: Zulip answers a long-poll with a heartbeat within ~45 s, so past this the socket is dead. */
+export const ZULIP_POLL_DEADLINE_MS = 90_000
+// Below the proxy's and Zulip's keep-alive, so an idle socket is closed here before it is reused dead.
+const ZULIP_IDLE_SOCKET_MS = 15_000
+export const ZULIP_TIMEOUT = 'TIMEOUT'
+
 export class ZulipError extends Error {
   constructor(
     readonly status: number | null,
@@ -24,6 +32,7 @@ export function zulipAgent(site: ZulipSite): http.Agent {
   const secure = new URL(site.realm).protocol === 'https:'
   const options = {
     keepAlive: true,
+    timeout: ZULIP_IDLE_SOCKET_MS,
     // Node 24's own CONNECT tunnel: the tailnet's only door from a pod is the sidecar's proxy.
     ...(site.proxy ? { proxyEnv: { HTTPS_PROXY: site.proxy, HTTP_PROXY: site.proxy } } : {})
   } as http.AgentOptions
@@ -83,7 +92,8 @@ export class ZulipApi {
     method: Method,
     path: string,
     params: Params = {},
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    deadlineMs = ZULIP_CALL_DEADLINE_MS
   ): Promise<T> {
     const query = method === 'GET' || method === 'DELETE' ? form(params) : ''
     const body = query ? undefined : Buffer.from(form(params))
@@ -91,7 +101,8 @@ export class ZulipApi {
       method,
       query ? `${path}?${query}` : path,
       body ? { body, type: 'application/x-www-form-urlencoded' } : undefined,
-      signal
+      signal,
+      deadlineMs
     )
   }
 
@@ -122,7 +133,8 @@ export class ZulipApi {
     method: Method,
     path: string,
     payload: { body: Buffer; type: string } | undefined,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    deadlineMs = ZULIP_CALL_DEADLINE_MS
   ): Promise<T> {
     const url = new URL(`/api/v1${path}`, this.site.realm)
     const auth = Buffer.from(`${this.login.email}:${this.login.apiKey}`).toString('base64')
@@ -172,7 +184,12 @@ export class ZulipApi {
     request.on('error', (error) =>
       reject(signal?.aborted ? error : new ZulipError(null, 'UNREACHABLE', error.message))
     )
+    // Rejected first, so the destroy's own error is not what the caller sees.
+    const deadline = setTimeout(() => {
+      reject(new ZulipError(null, ZULIP_TIMEOUT, `Zulip did not answer within ${deadlineMs} ms`))
+      request.destroy()
+    }, deadlineMs)
     request.end(payload?.body)
-    return promise
+    return promise.finally(() => clearTimeout(deadline))
   }
 }
