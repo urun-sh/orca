@@ -9,6 +9,7 @@ import { releaseMailWhenCallsEnd } from './voice-call-mail-hold'
 import type { VoiceTranscriptThread } from './voice-call-transcript'
 import {
   dialBot,
+  type MeetingJoin,
   startBridgeCommand,
   type VoiceDialDeps,
   type VoiceDialer,
@@ -46,8 +47,16 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
   const deps: VoiceRoutesDeps = {
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,
-    startBridge: (botId, url, by, signal, chat) =>
-      startBridgeInChat(runtime, botId, `/urun-live bridge ${url} ${by}`, signal, chat),
+    startBridge: (botId, url, by, signal, chat, meeting) =>
+      startBridgeInChat(
+        runtime,
+        botId,
+        meeting
+          ? `/urun-live join ${meeting.url} --relay ${url} --name ${meeting.name}`
+          : `/urun-live bridge ${url} ${by}`,
+        signal,
+        chat
+      ),
     setComputer: async (botId, sessionId, on) => {
       // Lazy for the same reason as startBridgeInChat's.
       const [{ runtimeBotChats }, { chatThatTookIt }] = await Promise.all([
@@ -217,16 +226,21 @@ export async function voiceCallLink(
   return { url: url.toString(), expiresAt: warm.body.expiresAt }
 }
 
-/** Dials `bot` into a call whose other end is `dialer` rather than a page (a meeting), in `chat`. */
-export async function dialIntoCall(
+/** Dials `bot` into `meeting`, in `chat`: its urun-live joins the meeting and relays the call's text
+ *  frames back to `dialer`. */
+export async function dialIntoMeeting(
   bot: { id: string; name: string },
-  by: string,
+  meeting: MeetingJoin,
   dialer: VoiceDialer,
   chat: string
 ): Promise<VoiceDialResult> {
   if (!dialDeps || listenerPort === null) {
     return { failed: 'voice calls are not served on this Orca yet' }
   }
-  const label = `call to ${bot.name} by ${by}`
-  return dialBot(dialDeps, { bot, by, port: listenerPort, label, chat }, dialer)
+  const label = `${bot.name} in ${meeting.url}`
+  return dialBot(
+    dialDeps,
+    { bot, by: meeting.url, port: listenerPort, label, chat, meeting },
+    dialer
+  )
 }

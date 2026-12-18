@@ -198,6 +198,7 @@ import {
   BotItemsSet,
   BotItemsShow
 } from './bots-items-params'
+import { BotJoin, BotLeave } from './bots-join-params'
 import {
   BotConnectorOffer,
   BotConnectors,
@@ -210,7 +211,6 @@ import {
   BotTidyUpUndo,
   BotUpNextSeen
 } from './bots-look-around-params'
-import { BotMeetJoin, BotMeetLeave } from './bots-meet-params'
 import {
   BotAccessDecide,
   BotAccessRedeem,
@@ -1357,7 +1357,9 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.items.owner.status': BotItemsOwnerStatus,
   'bots.items.set': BotItemsSet,
   'bots.items.show': BotItemsShow,
+  'bots.join': BotJoin,
   'bots.kickoff.retry': BotChat,
+  'bots.leave': BotLeave,
   'bots.linear.members': BotLinearMembers,
   'bots.linear.setDefaultBot': BotLinearDefaultBot,
   'bots.linear.state': null,
@@ -1365,8 +1367,6 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.list': null,
   'bots.lookAround.lookNow': BotLookNow,
   'bots.lookAround.set': BotLookAroundSet,
-  'bots.meetJoin': BotMeetJoin,
-  'bots.meetLeave': BotMeetLeave,
   'bots.memory.edit': BotMemoryEdit,
   'bots.memory.forget': BotMemoryForget,
   'bots.memory.history': BotChat,

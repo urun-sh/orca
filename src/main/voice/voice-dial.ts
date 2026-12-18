@@ -7,16 +7,18 @@ import { holdCallHost } from './voice-call-hosts'
 
 export type VoiceDialDeps = {
   bridges: VoiceBridges
-  /** Asks a chat of the bot to run `/urun-live bridge <url> <by>`: `chat` (a session id) when the
-   *  call was asked for from one, else the Home Chat. Resolves with the session id of the chat that
-   *  took it once its agent has the command, rejects when the chat refuses or `signal` aborts (the
-   *  call gave up on the chat). */
+  /** Asks a chat of the bot to run `/urun-live bridge <url> <by>`, or with `meeting`,
+   *  `/urun-live join <meeting.url> --relay <url> --name <meeting.name>`: `chat` (a session id) when
+   *  the call was asked for from one, else the Home Chat. Resolves with the session id of the chat
+   *  that took it once its agent has the command, rejects when the chat refuses or `signal` aborts
+   *  (the call gave up on the chat). */
   startBridge: (
     botId: string,
     url: string,
     by: string,
     signal: AbortSignal,
-    chat?: string
+    chat?: string,
+    meeting?: MeetingJoin
   ) => Promise<string>
   /** Types `/computer on|off` into the chat running the call; rejects when the chat refuses. */
   setComputer: (botId: string, sessionId: string, on: boolean) => Promise<void>
@@ -104,7 +106,13 @@ function liveStarted(peer: WebSocket, dialer: VoiceDialer): Promise<string | nul
   const onPeerClose = (): void => resolve('the bot left the call before it started')
   peer.on('message', onMessage)
   peer.once('close', onPeerClose)
-  const off = dialer.onGone(() => peer.close(1000))
+  // `stop` first: a meeting room on the other end leaves the meeting, rather than staying in it.
+  const off = dialer.onGone(() => {
+    if (peer.readyState === peer.OPEN) {
+      peer.send(JSON.stringify({ type: 'stop' }))
+    }
+    peer.close(1000)
+  })
   return promise.finally(() => {
     peer.off('message', onMessage)
     peer.off('close', onPeerClose)
@@ -160,6 +168,9 @@ function watchComputer(peer: WebSocket, set: (on: boolean) => void): void {
   })
 }
 
+/** A meeting link urun-live joins under `name`. */
+export type MeetingJoin = { url: string; name: string }
+
 export async function dialBot(
   deps: VoiceDialDeps,
   call: {
@@ -169,10 +180,12 @@ export async function dialBot(
     label: string
     /** The chat the call was asked for from, which runs it. */
     chat?: string
+    /** A meeting for urun-live to join, relaying the call's text frames back on the bridge. */
+    meeting?: MeetingJoin
   },
   dialer: VoiceDialer
 ): Promise<VoiceDialResult> {
-  const { bot, by, port, label, chat } = call
+  const { bot, by, port, label, chat, meeting } = call
   // A failure after the chat took the command names that chat, whose agent a retry restarts.
   type Joined = { peer: WebSocket } | { failed: string; host?: string }
   const join = async (): Promise<Joined> => {
@@ -194,7 +207,7 @@ export async function dialBot(
     try {
       const url = `ws://127.0.0.1:${port}/voice/bridge/${bridge.token}`
       host = await Promise.race([
-        deps.startBridge(bot.id, url, by, taking.signal, chat),
+        deps.startBridge(bot.id, url, by, taking.signal, chat, meeting),
         gaveUp.promise
       ])
     } catch (error) {
@@ -221,7 +234,8 @@ export async function dialBot(
       })
     })
     const failed = await liveStarted(peer, dialer)
-    return failed === null ? { peer } : { failed, host }
+    // A meeting's refusal or lobby timeout is its answer: a restarted agent would knock again.
+    return failed === null ? { peer } : { failed, host: meeting ? undefined : host }
   }
   dialer.status(`calling ${bot.name}…`)
   let joined = await join()
