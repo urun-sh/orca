@@ -1,19 +1,27 @@
 import { EventEmitter } from 'node:events'
 import type { IncomingMessage } from 'node:http'
+import { setImmediate } from 'node:timers/promises'
 import type { WebSocket } from 'ws'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VoiceBridges } from './voice-bridge'
 import { dialBot, startBridgeCommand, type BridgeChat, type VoiceDialer } from './voice-dial'
 
-function chats({ busy }: { busy: boolean }) {
-  const seen: { sends: string[]; ownChats: string[]; withdrawn: string[] } = {
+function chats({ busy, doors = [] }: { busy: boolean; doors?: string[] }) {
+  const seen: { sends: string[]; ownChats: string[]; withdrawn: string[]; direct: string[] } = {
     sends: [],
     ownChats: [],
-    withdrawn: []
+    withdrawn: [],
+    direct: []
   }
   const handedOver = Promise.withResolvers<void>()
   const chat: BridgeChat = {
     busy: () => busy,
+    homeChat: () => 'home-chat',
+    // Only the chats in `doors` run an agent whose urun-live has the door.
+    handDirect: async (sessionId, text) => {
+      seen.direct.push(`${text} in ${sessionId}`)
+      return doors.includes(sessionId)
+    },
     startOwnChat: async (text) => {
       seen.ownChats.push(text)
       return { sessionId: 'own-chat', clientMessageId: 'm-own' }
@@ -67,7 +75,7 @@ describe('voice dial: the bridge command', () => {
       new AbortController().signal
     )
     void started.then((sessionId) => (tookIt = sessionId))
-    await Promise.resolve()
+    await setImmediate()
     expect(seen.sends).toEqual(['queue: /urun-live bridge ws://x ana'])
     expect(seen.ownChats).toEqual([])
     // Accepted is not enough: the chat has it only once its host hands it to the agent.
@@ -83,6 +91,7 @@ describe('voice dial: the bridge command', () => {
       await startBridgeCommand(chat, '/urun-live bridge ws://x ana', new AbortController().signal)
     ).toBe('own-chat')
     expect(seen.sends).toEqual([])
+    expect(seen.direct).toEqual([])
     expect(seen.ownChats).toEqual(['/urun-live bridge ws://x ana'])
   })
 
@@ -98,6 +107,29 @@ describe('voice dial: the bridge command', () => {
       )
     ).toBe('thread-chat')
     expect(seen.sends).toEqual(['queue: /urun-live bridge ws://x ana in thread-chat'])
+    expect(seen.direct).toEqual(['/urun-live bridge ws://x ana in thread-chat'])
+    expect(seen.ownChats).toEqual([])
+  })
+
+  it('hands a mid-turn thread chat the join through its urun-live door, never queueing it (item 4471)', async () => {
+    // Item 4471: `orca bot join` ran in a thread's turn, and its own command queued behind that turn.
+    const { chat, seen } = chats({ busy: true, doors: ['thread-chat'] })
+    const join = '/urun-live join https://meet.google.com/abc-defg-hij --relay ws://x --name CEO'
+    // Nothing hands a prompt over here: only the door can resolve it.
+    expect(await startBridgeCommand(chat, join, new AbortController().signal, 'thread-chat')).toBe(
+      'thread-chat'
+    )
+    expect(seen.direct).toEqual([`${join} in thread-chat`])
+    expect(seen.sends).toEqual([])
+    expect(seen.withdrawn).toEqual([])
+  })
+
+  it('hands an idle Home Chat the command through its door', async () => {
+    const { chat, seen } = chats({ busy: false, doors: ['home-chat'] })
+    expect(
+      await startBridgeCommand(chat, '/urun-live bridge ws://x ana', new AbortController().signal)
+    ).toBe('home-chat')
+    expect(seen.sends).toEqual([])
     expect(seen.ownChats).toEqual([])
   })
 
@@ -106,7 +138,7 @@ describe('voice dial: the bridge command', () => {
     const { chat, seen } = chats({ busy: false })
     const call = new AbortController()
     const started = startBridgeCommand(chat, '/urun-live bridge ws://x ana', call.signal)
-    await Promise.resolve()
+    await setImmediate()
     expect(seen.sends).toHaveLength(1)
     call.abort()
     await expect(started).rejects.toThrow('gave up')

@@ -35,6 +35,11 @@ export type VoiceDialDeps = {
 export type BridgeChat = {
   /** Whether the bot's Home Chat is mid-turn. */
   busy: () => boolean
+  /** The bot's Home Chat, when it has one. */
+  homeChat: () => string | undefined
+  /** Hands `text` to the urun-live extension of chat `sessionId`'s running agent, past its turn and
+   *  its queue; false when that agent cannot take it so (none running, an extension without the door). */
+  handDirect: (sessionId: string, text: string, signal: AbortSignal) => Promise<boolean>
   /** Starts a chat of the bot's own whose first prompt is `text`. */
   startOwnChat: (text: string) => Promise<{ sessionId: string; clientMessageId: string }>
   /** Sends `text` to the Home Chat. */
@@ -54,9 +59,12 @@ export type BridgeChat = {
 
 /** Has one of the bot's chats run `command`, and resolves with that chat once its agent has it.
  *  A call asked for from a chat runs in that chat, mid-turn or not, so it has that chat's context
- *  and the chat can drive it (item 3888: a thread's call ran in the Home Chat). Otherwise the Home
- *  Chat takes it. Either takes it as a new prompt, never a steer: a steer the host accepted as a turn
- *  ended stayed with the host until the chat's next send (item 3888, 06:43:33Z to 06:57:03Z). A busy
+ *  and the chat can drive it (item 3888: a thread's call ran in the Home Chat). Otherwise an idle
+ *  Home Chat takes it. The chat's running agent gets it straight through its urun-live door when it
+ *  has one: a prompt waits for the turn the chat is in and its host's queue, and the call gave up
+ *  first (item 4471: a thread's `orca bot join` queued behind the turn that ran it). Without a door
+ *  the chat takes it as a new prompt, never a steer: a steer the host accepted as a turn ended
+ *  stayed with the host until the chat's next send (item 3888, 06:43:33Z to 06:57:03Z). A busy
  *  Home Chat would run it only after its turn, so the call starts a chat of its own. When the wait
  *  fails (`signal` aborted: the call gave up), the command is taken back: run later, its token is
  *  dead. */
@@ -66,6 +74,10 @@ export async function startBridgeCommand(
   signal: AbortSignal,
   askedFrom?: string
 ): Promise<string> {
+  const target = askedFrom ?? (chat.busy() ? undefined : chat.homeChat())
+  if (target !== undefined && (await chat.handDirect(target, command, signal))) {
+    return target
+  }
   const sent =
     askedFrom !== undefined
       ? await chat.sendToSession(askedFrom, command, 'queue')
