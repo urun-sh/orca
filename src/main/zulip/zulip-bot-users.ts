@@ -13,6 +13,21 @@ export function zulipShortName(botId: string): string {
   return `orca-${botId.slice(0, 8).toLowerCase()}`
 }
 
+/** A bot user's id by its email: GET /users can miss users made since its cached realm list. */
+export async function zulipUserIdOf(
+  admin: ZulipApi,
+  email: string,
+  signal?: AbortSignal
+): Promise<number> {
+  const { user } = await admin.call<{ user: { user_id: number } }>(
+    'GET',
+    `/users/${encodeURIComponent(email)}`,
+    {},
+    signal
+  )
+  return user.user_id
+}
+
 /** One Orca bot's Zulip user after a provision; `error` when Zulip refused it. */
 export type ZulipProvisioned = { name: string; email: string; created: boolean; error?: string }
 
@@ -21,10 +36,7 @@ export async function provisionZulipBots(
   bots: readonly Bot[],
   avatarOf: (bot: Bot) => Promise<Buffer | null>
 ): Promise<ZulipProvisioned[]> {
-  const [{ bots: owned }, { members }] = await Promise.all([
-    admin.call<{ bots: ZulipBotRow[] }>('GET', '/bots'),
-    admin.call<{ members: { user_id: number; email: string }[] }>('GET', '/users')
-  ])
+  const { bots: owned } = await admin.call<{ bots: ZulipBotRow[] }>('GET', '/bots')
   const results: ZulipProvisioned[] = []
   for (const bot of bots) {
     const short = zulipShortName(bot.id)
@@ -35,10 +47,8 @@ export async function provisionZulipBots(
       : []
     try {
       if (row) {
-        const userId = members.find((member) => member.email === row.username)?.user_id
-        if (userId !== undefined) {
-          await admin.callWithFiles('PATCH', `/bots/${userId}`, { full_name: bot.name }, files)
-        }
+        const userId = await zulipUserIdOf(admin, row.username)
+        await admin.callWithFiles('PATCH', `/bots/${userId}`, { full_name: bot.name }, files)
         results.push({ name: bot.name, email: row.username, created: false })
         continue
       }
@@ -68,14 +78,11 @@ export async function provisionZulipBots(
 
 /** Every bot the member owns into every public channel; Zulip skips subscriptions that exist. */
 async function subscribeToPublicChannels(admin: ZulipApi): Promise<void> {
-  const [{ streams }, { bots }, { members }] = await Promise.all([
+  const [{ streams }, { bots }] = await Promise.all([
     admin.call<{ streams: { name: string; invite_only: boolean }[] }>('GET', '/streams'),
-    admin.call<{ bots: ZulipBotRow[] }>('GET', '/bots'),
-    admin.call<{ members: { user_id: number; email: string }[] }>('GET', '/users')
+    admin.call<{ bots: ZulipBotRow[] }>('GET', '/bots')
   ])
-  const principals = members
-    .filter((member) => bots.some((bot) => bot.username === member.email))
-    .map((member) => member.user_id)
+  const principals = await Promise.all(bots.map((bot) => zulipUserIdOf(admin, bot.username)))
   const channels = streams.filter((stream) => !stream.invite_only).map(({ name }) => ({ name }))
   if (principals.length > 0 && channels.length > 0) {
     await admin.call('POST', '/users/me/subscriptions', { subscriptions: channels, principals })
