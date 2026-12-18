@@ -7,6 +7,7 @@ import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
 import { VoiceBridges } from './voice-bridge'
 import { releaseMailWhenCallsEnd } from './voice-call-mail-hold'
 import type { VoiceTranscriptThread } from './voice-call-transcript'
+import { handToExtension } from './voice-control-door'
 import {
   dialBot,
   type MeetingJoin,
@@ -119,6 +120,8 @@ async function startBridgeInChat(
   return startBridgeCommand(
     {
       busy: () => Boolean(bot.chatSessionId && botTurns.running(bot.chatSessionId)),
+      homeChat: () => bot.chatSessionId || undefined,
+      handDirect: handToExtension,
       startOwnChat: async (text) => {
         const clientMessageId = mintAgentSessionOperationId(Date.now())
         const sessionId = await chatSession.startBotSession(runtime, bot, {
