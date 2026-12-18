@@ -4,7 +4,7 @@ import type http from 'node:http'
 import * as z from 'zod'
 import type { Bot } from '../../shared/bot-types'
 import { ZulipApi, zulipAgent, type ZulipSite } from './zulip-api'
-import { zulipShortName, type ZulipBotRow } from './zulip-bot-users'
+import { zulipShortName, zulipUserIdOf, type ZulipBotRow } from './zulip-bot-users'
 
 /** Beside the host's data; on the surface a symlink to the ESO-synced file. */
 export const ZULIP_CREDENTIAL_FILE = 'zulip-bots.json'
@@ -97,7 +97,6 @@ export async function loadZulipRoster(
       members: { user_id: number; email: string; delivery_email?: string }[]
     }>('GET', '/users', {}, signal)
   ])
-  const idOfEmail = new Map(members.map((member) => [member.email, member.user_id]))
   const ownerEmails = new Set(credential.owners.map((email) => email.toLowerCase()))
   const owners = new Set(
     members
@@ -105,17 +104,19 @@ export async function loadZulipRoster(
       .map((member) => member.user_id)
   )
   const users = new Map<string, ZulipBotUser>()
-  for (const bot of bots) {
-    const row = owned.find((entry) => entry.username.startsWith(`${zulipShortName(bot.id)}-bot@`))
-    const userId = row && idOfEmail.get(row.username)
-    if (row && userId !== undefined) {
+  await Promise.all(
+    bots.map(async (bot) => {
+      const row = owned.find((entry) => entry.username.startsWith(`${zulipShortName(bot.id)}-bot@`))
+      if (!row) {
+        return
+      }
       users.set(bot.id, {
         botId: bot.id,
-        userId,
+        userId: await zulipUserIdOf(login.admin, row.username, signal),
         fullName: row.full_name,
         api: new ZulipApi(login.site, { email: row.username, apiKey: row.api_key }, login.agent)
       })
-    }
-  }
+    })
+  )
   return new ZulipRoster(users, owners)
 }
