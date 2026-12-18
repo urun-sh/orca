@@ -73,3 +73,78 @@ it('polls the same queue again on a new socket when Zulip accepts a poll and nev
     server.close()
   }
 })
+
+it('registers a new queue and delivers its messages after a Zulip restart left the old poll hanging', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const registered: string[] = []
+  const polls: (string | null)[] = []
+  const held: ServerResponse[] = []
+  // Zulip restarted: the poll in flight hangs on a dead tunnel, and the old queue is gone.
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://zulip')
+    if (request.method === 'POST' && url.pathname === '/api/v1/register') {
+      const id = `q${registered.length + 1}`
+      registered.push(id)
+      response.end(JSON.stringify({ result: 'success', queue_id: id, last_event_id: -1 }))
+      return
+    }
+    const queue = url.searchParams.get('queue_id')
+    polls.push(queue)
+    if (queue === 'q1' && polls.length === 1) {
+      held.push(response)
+      return
+    }
+    if (queue === 'q1') {
+      response.statusCode = 400
+      response.end(
+        JSON.stringify({
+          result: 'error',
+          code: 'BAD_EVENT_QUEUE_ID',
+          msg: 'Bad event queue ID: q1'
+        })
+      )
+      return
+    }
+    if (polls.filter((id) => id === 'q2').length === 1) {
+      const message = { id: 160, type: 'private', content: 'dm ok?' }
+      response.end(
+        JSON.stringify({ result: 'success', events: [{ id: 0, type: 'message', message }] })
+      )
+      return
+    }
+    held.push(response)
+  })
+  const listening = Promise.withResolvers<void>()
+  server.listen(0, '127.0.0.1', listening.resolve)
+  await listening.promise
+  const site = { realm: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
+  const api = new ZulipApi(site, { email: 'ada-bot@zulip.test', apiKey: 'key' }, zulipAgent(site))
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const delivered: unknown[] = []
+  const stop = new AbortController()
+  const loop = listenToZulipQueue(
+    { botId: 'b1', userId: 7, fullName: 'Ada', api },
+    stop.signal,
+    (message) => delivered.push(message)
+  )
+  try {
+    await until(() => polls.length === 1)
+    await vi.advanceTimersByTimeAsync(90_000)
+    await until(() => warn.mock.calls.length > 0)
+    expect(warn.mock.calls).toEqual([["[zulip] Ada's poll timed out; reconnecting"]])
+    await vi.advanceTimersByTimeAsync(ZULIP_RETRY_MIN_MS)
+    await until(() => delivered.length === 1)
+
+    expect(polls.slice(0, 3)).toEqual(['q1', 'q1', 'q2'])
+    expect(registered).toEqual(['q1', 'q2'])
+    expect(delivered).toEqual([{ id: 160, type: 'private', content: 'dm ok?' }])
+  } finally {
+    stop.abort()
+    await loop
+    for (const response of held) {
+      response.destroy()
+    }
+    server.closeAllConnections()
+    server.close()
+  }
+})
