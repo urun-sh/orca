@@ -131,6 +131,24 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
     ]
   },
   {
+    path: ['bot', 'meet-join'],
+    summary: 'Join a Google Meet by voice',
+    usage: 'orca bot meet-join <meet.google.com link> [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'url'],
+    positionalArgs: ['url'],
+    notes: [
+      'Run it from a Slack thread when someone gives you a meet.google.com link and asks you to join. It returns at once; you join as a guest under your own name, and someone in the meeting has to let you in.',
+      "How the join goes, and then the call's words, post to the thread. The call runs in this chat through urun-live: what is said in the meeting reaches you here, and you answer in short spoken sentences.",
+      'Leave with `orca bot meet-leave`, when anyone asks you to (in the thread or in the meeting).'
+    ]
+  },
+  {
+    path: ['bot', 'meet-leave'],
+    summary: 'Leave the Google Meet you are in',
+    usage: 'orca bot meet-leave [--json]',
+    allowedFlags: [...GLOBAL_FLAGS]
+  },
+  {
     path: ['bot', 'connectors'],
     summary:
       'Show, per service, which tool to use, who it acts as, whether it is signed in, and where this bot is',

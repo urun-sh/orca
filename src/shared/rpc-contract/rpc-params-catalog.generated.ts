@@ -210,6 +210,7 @@ import {
   BotTidyUpUndo,
   BotUpNextSeen
 } from './bots-look-around-params'
+import { BotMeetJoin, BotMeetLeave } from './bots-meet-params'
 import {
   BotAccessDecide,
   BotAccessRedeem,
@@ -1364,6 +1365,8 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.list': null,
   'bots.lookAround.lookNow': BotLookNow,
   'bots.lookAround.set': BotLookAroundSet,
+  'bots.meetJoin': BotMeetJoin,
+  'bots.meetLeave': BotMeetLeave,
   'bots.memory.edit': BotMemoryEdit,
   'bots.memory.forget': BotMemoryForget,
   'bots.memory.history': BotChat,

@@ -15,7 +15,7 @@ import { defineMethod, InvalidArgumentError, type RpcContext } from '../core'
 const TRANSCRIPT_POST_TIMEOUT_MS = 30_000
 
 /** Posts as the bot into the Slack thread the chat answers now, the one the link was asked from. */
-function threadTranscript(
+export function threadTranscript(
   runtime: RpcContext['runtime'],
   botId: string,
   sessionId: string
@@ -90,6 +90,25 @@ function threadTranscript(
   }
 }
 
+/** The bot whose chat `callerSessionId` is, on this host. A session id names a chat only on its
+ *  own host, and only that chat asks for itself. */
+export function callingBot(
+  context: RpcContext,
+  callerSessionId: string
+): { id: string; name: string } {
+  const { runtime, pairedDeviceId } = context
+  runtime.bots.assertEnabled()
+  const verified = sessionCallerOf(context.orchestrationCaller)?.sessionId
+  const bot =
+    pairedDeviceId === undefined && (!verified || verified === callerSessionId)
+      ? botOfSession(runtime.bots, callerSessionId)
+      : null
+  if (!bot) {
+    throw new InvalidArgumentError("Run this from a bot's chat.")
+  }
+  return bot
+}
+
 export const BOT_VOICE_LINK_METHOD = defineMethod({
   name: 'bots.voiceLink',
   permission: 'workspace',
@@ -98,22 +117,12 @@ export const BOT_VOICE_LINK_METHOD = defineMethod({
     { callerSessionId, user },
     context
   ): Promise<{ url: string; expiresAt: string }> => {
-    const { runtime, pairedDeviceId } = context
-    runtime.bots.assertEnabled()
-    const verified = sessionCallerOf(context.orchestrationCaller)?.sessionId
-    // A session id names a chat only on its own host, and only that chat asks for its own link.
-    const bot =
-      pairedDeviceId === undefined && (!verified || verified === callerSessionId)
-        ? botOfSession(runtime.bots, callerSessionId)
-        : null
-    if (!bot) {
-      throw new InvalidArgumentError("Run this from a bot's chat.")
-    }
+    const bot = callingBot(context, callerSessionId)
     return voiceCallLink(
       bot,
       user,
       callerSessionId,
-      threadTranscript(runtime, bot.id, callerSessionId)
+      threadTranscript(context.runtime, bot.id, callerSessionId)
     )
   }
 })
