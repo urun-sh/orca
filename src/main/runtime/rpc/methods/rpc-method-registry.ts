@@ -90,6 +90,7 @@ import { AGENT_HOOK_METHODS } from './agent-hooks/agent-hooks'
 import { AGENT_LAUNCH_METHODS } from './agent-launch/agent-launch'
 import { AGENT_CONVERSATION_METHODS } from './agent-conversations/agent-conversation-methods'
 import { CONNECTOR_METHODS } from './connectors/connector'
+import { ZULIP_METHODS } from './zulip'
 import { CONNECTOR_SLACK_MIRROR_METHODS } from './connectors/connector-slack-mirror'
 import { BOT_GROUP_METHODS } from './bot-groups'
 import { BOT_METHODS } from './bots'
@@ -164,6 +165,7 @@ const CORE_RPC_METHODS = [
   ...AGENT_LAUNCH_METHODS,
   ...AGENT_CONVERSATION_METHODS,
   ...CONNECTOR_METHODS,
+  ...ZULIP_METHODS,
   ...CONNECTOR_SLACK_MIRROR_METHODS
 ] as const
 

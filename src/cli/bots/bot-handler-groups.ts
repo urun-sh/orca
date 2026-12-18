@@ -168,5 +168,10 @@ export const BOT_HANDLER_GROUPS: HandlerGroup[] = [
       'slack attach'
     ],
     load: async () => (await import('../slack/slack.js')).SLACK_HANDLERS
+  },
+  {
+    name: 'zulip',
+    keys: ['zulip post', 'zulip provision'],
+    load: async () => (await import('../zulip/zulip.js')).ZULIP_HANDLERS
   }
 ]

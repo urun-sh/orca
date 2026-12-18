@@ -23,6 +23,7 @@ import { botTurnFor } from '../../../bots/bot-turn-for'
 import { sessionCallerOf } from '../../orchestration/addressing/orchestration-caller-identity'
 import { noteBotRequestPost } from './orchestration/messaging/bot-request-outcome'
 import { connectorPostAttempts } from '../../../external-conversations/connector-post-attempts'
+import { actOnZulip } from '../../../zulip/zulip-bot-act'
 import { orcaSignInServer } from '../../../bots/orca-sign-in-server'
 import {
   hostNotSignedIn,
@@ -131,6 +132,11 @@ export async function actAsBot(
   }
   if (runtime.lookAround.botOfLook(sessionId) && !lookAroundConnectorVerbAllowed(verb, args)) {
     throw new ConnectorActError('look_around_reads_only', LOOK_AROUND_REFUSAL)
+  }
+  // Zulip is reached from this host, not through Orca Cloud.
+  const zulipTarget = runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(sessionId))
+  if (zulipTarget?.key.source === 'zulip' && (verb === 'reply' || verb === 'react')) {
+    return actOnZulip(bot.id, chatPaneKey(sessionId), zulipTarget, verb, ref, args)
   }
   const cloud = runtime.getConnectorCloud()
   const features = cloud?.cloudFeatures()
