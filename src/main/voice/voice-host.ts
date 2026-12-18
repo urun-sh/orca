@@ -7,11 +7,18 @@ import { mintVoiceCallLink, verifyVoiceAdminGrant } from './voice-admin-grant'
 import { VOICE_BRIDGE_TTL_MS, VoiceBridges } from './voice-bridge'
 import { releaseMailWhenCallsEnd } from './voice-call-mail-hold'
 import type { VoiceTranscriptThread } from './voice-call-transcript'
-import { startBridgeCommand } from './voice-dial'
-import { createVoiceRoutes, type VoiceRoutes } from './voice-routes'
+import {
+  dialBot,
+  startBridgeCommand,
+  type VoiceDialDeps,
+  type VoiceDialer,
+  type VoiceDialResult
+} from './voice-dial'
+import { createVoiceRoutes, type VoiceRoutes, type VoiceRoutesDeps } from './voice-routes'
 
 let listenerPort: number | null = null
 let routes: VoiceRoutes | null = null
+let dialDeps: VoiceDialDeps | null = null
 // Mounted on the surface pod, so admin works there without setting the env.
 const ADMIN_TOKEN_DEFAULT_FILE = '/etc/orca/agent-credentials/admin-bot-token'
 
@@ -36,7 +43,7 @@ function adminBotToken(): string {
 
 export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransportRoutes {
   releaseMailWhenCallsEnd(runtime)
-  routes = createVoiceRoutes({
+  const deps: VoiceRoutesDeps = {
     bridges: new VoiceBridges(),
     listenerPort: () => listenerPort,
     startBridge: (botId, url, by, signal, chat) =>
@@ -69,7 +76,9 @@ export function runtimeVoiceRoutes(runtime: OrcaRuntimeService): WebSocketTransp
       origin: adminOrigin,
       bots: () => runtime.bots.list().map((bot) => ({ id: bot.id, name: bot.name }))
     }
-  })
+  }
+  dialDeps = deps
+  routes = createVoiceRoutes(deps)
   return routes
 }
 
@@ -206,4 +215,18 @@ export async function voiceCallLink(
   const url = new URL(link.url)
   url.searchParams.set('w', warm.body.warmId)
   return { url: url.toString(), expiresAt: warm.body.expiresAt }
+}
+
+/** Dials `bot` into a call whose other end is `dialer` rather than a page (a meeting), in `chat`. */
+export async function dialIntoCall(
+  bot: { id: string; name: string },
+  by: string,
+  dialer: VoiceDialer,
+  chat: string
+): Promise<VoiceDialResult> {
+  if (!dialDeps || listenerPort === null) {
+    return { failed: 'voice calls are not served on this Orca yet' }
+  }
+  const label = `call to ${bot.name} by ${by}`
+  return dialBot(dialDeps, { bot, by, port: listenerPort, label, chat }, dialer)
 }
