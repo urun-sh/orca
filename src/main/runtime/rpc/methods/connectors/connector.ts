@@ -22,6 +22,7 @@ import { CONNECTOR_LEAVE_THREAD_METHOD } from '../connector-leave-thread'
 import { splitSlackHtmlReply } from '../../../../../shared/connectors/slack-html-reply'
 import type { ConnectorCloudFeature } from '../../../../../shared/connector-cloud-features'
 import { botOfSession } from '../../../../bots/bot-session-tabs'
+import { replyOnZulip } from '../../../../zulip/zulip-bot-act'
 
 export function requireSeam(
   runtime: Pick<OrcaRuntimeService, 'getExternalConversationSeam'>
@@ -53,6 +54,14 @@ export const CONNECTOR_METHODS = [
       )
       if (botRefusal) {
         throw new Error(botRefusal)
+      }
+      // Zulip is reached from this host: the reply posts as the bot, with no Orca Cloud.
+      if (target.key.source === 'zulip') {
+        if (!target.bot) {
+          throw new Error('not_a_cloud_conversation')
+        }
+        await replyOnZulip(target.bot.botId, paneKey, replyId, target, text)
+        return { status: 'posted' as const, place: target.place }
       }
       const conversation = cloudConversation(target.key)
       if (!conversation) {
