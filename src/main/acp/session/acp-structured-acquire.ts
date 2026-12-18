@@ -34,7 +34,7 @@ import { reportsAcpOptions, routeAcpSessionEvent } from '../timeline/acp-session
 import type { AcpStructuredSessionAdapterDeps } from './acp-structured-session-adapter-deps'
 import type { AcpStructuredTurnsDeps } from '../turns/acp-turn-dispatch-contract'
 import { createStructuredAgentSessionLogger } from '../../native-chat/agent-session-wire/host/structured-agent-session-logger'
-import { acpOverflowLaunchCommand } from '../../runtime/rpc/methods/structured-sessions/creation/acp-overflow-sessions'
+import { acpWrappedLaunch } from '../launch/acp-launch-wrapper'
 
 const MAX_EARLY_FRAMES = 2_048
 
@@ -102,12 +102,9 @@ export async function acquireAcpStructuredSession(input: {
   // Keep the last abort check and spawn synchronous when no temp directory is needed.
   const connect = await acpLaunchConnect(deps, launch, closedBeforeSpawn)
   let sharedTools: SharedToolProcessSession | null = null
-  // A chat that overflowed the admission cap runs under the overflow command, given the agent's argv.
-  const overflow = acpOverflowLaunchCommand(sessionId, spec.agent)
   const connection = connect(
     {
-      command: overflow ?? launch.command,
-      args: overflow ? ['--', launch.command, ...launch.args] : launch.args,
+      ...acpWrappedLaunch(sessionId, spec.agent, launch),
       cwd: launch.cwd,
       ...acpProcessEnvironment(launch)
     },
