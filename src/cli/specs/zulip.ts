@@ -25,5 +25,14 @@ export const ZULIP_COMMAND_SPECS: CommandSpec[] = [
       "Each bot gets its own Zulip user with its name and picture, owned by the credential's member, and joins every public channel.",
       'Safe to run again: it renames and re-pictures bots that exist and adds new ones.'
     ]
+  },
+  {
+    path: ['zulip', 'call-link'],
+    summary: "Print a new call room on this Zulip's own call server (Jitsi)",
+    usage: 'orca zulip call-link [--json]',
+    allowedFlags: [...GLOBAL_FLAGS],
+    notes: [
+      "The room is what Zulip's call button makes. Join it with `orca bot join <link>` and post the link so people can join you."
+    ]
   }
 ]

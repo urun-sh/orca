@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import type { ConnectorAct } from '../../shared/rpc-contract/connectors/connector-params'
 import { connectorPostAttempts } from '../external-conversations/connector-post-attempts'
 import type { ReplyTarget } from '../external-conversations/external-conversation-types'
+import type { VoiceTranscriptThread } from '../voice/voice-call-transcript'
 import {
   ZulipRefusal,
   zulipConnector,
@@ -20,6 +21,15 @@ export function connectedZulip(): ZulipConnector {
     )
   }
   return zulip
+}
+
+/** A call's transcript, into the Zulip topic or DM the call was asked from, as its bot. */
+export function zulipTranscript(externalId: string): VoiceTranscriptThread {
+  return {
+    post: (text) => connectedZulip().post(externalId, text),
+    attach: ({ name, text, comment }) =>
+      connectedZulip().post(externalId, comment, [{ name, bytes: Buffer.from(text, 'utf8') }])
+  }
 }
 
 /** Zulip's own errors, and a lost connection, as a refusal the CLI shows. */

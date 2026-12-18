@@ -171,7 +171,7 @@ export const BOT_HANDLER_GROUPS: HandlerGroup[] = [
   },
   {
     name: 'zulip',
-    keys: ['zulip post', 'zulip provision'],
+    keys: ['zulip post', 'zulip provision', 'zulip call-link'],
     load: async () => (await import('../zulip/zulip.js')).ZULIP_HANDLERS
   }
 ]
