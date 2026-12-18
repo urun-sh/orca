@@ -2340,6 +2340,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'worktree.show': WorktreeShow,
   'worktree.sleep': WorktreeSleepParams,
   'worktree.teardownMissingTerminals': WorktreeTeardownMissingTerminalsParams,
+  'zulip.callLink': null,
   'zulip.post': ZulipPost,
   'zulip.provision': null,
   'zulip.reply': ZulipReply

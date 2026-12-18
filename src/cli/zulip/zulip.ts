@@ -1,4 +1,4 @@
-// `orca zulip post|provision`: this host's Zulip connector, as the calling bot.
+// `orca zulip post|provision|call-link`: this host's Zulip connector, as the calling bot.
 import { readFile } from 'node:fs/promises'
 import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { getRepeatedStringFlag, getRequiredStringFlag } from '../arguments/flags'
@@ -48,5 +48,9 @@ export const ZULIP_HANDLERS: Record<string, CommandHandler> = {
         )
         .join('\n')
     )
+  },
+  'zulip call-link': async ({ client, json }) => {
+    const room = await client.call<{ url: string }>('zulip.callLink')
+    printResult(room, json, (value) => value.url)
   }
 }

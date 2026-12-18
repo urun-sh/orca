@@ -1,4 +1,4 @@
-// `orca zulip post|provision` and `orca bot reply --file` in Zulip: this host's Zulip connector, as the calling bot.
+// `orca zulip post|provision|call-link` and `orca bot reply --file` in Zulip: this host's Zulip connector, as the calling bot.
 import { ZulipPost, ZulipReply } from '../../../../shared/rpc-contract/zulip-params'
 import { botOfSession } from '../../../bots/bot-session-tabs'
 import { chatPaneKey } from '../../../external-conversations/external-conversation-chat'
@@ -49,6 +49,15 @@ export const ZULIP_METHODS = [
       context.runtime.bots.assertEnabled()
       const zulip = connectedZulip()
       return { bots: await asZulip(() => zulip.provision()) }
+    }
+  }),
+  defineMethod({
+    name: 'zulip.callLink',
+    permission: 'workspace',
+    params: null,
+    handler: async () => {
+      const zulip = connectedZulip()
+      return { url: await asZulip(() => zulip.callLink()) }
     }
   })
 ]

@@ -1,6 +1,7 @@
 // The bots on Zulip: one Zulip bot user and one event queue per Orca bot. A mention or a DM starts or
 // continues that bot's chat through the conversation seam, as a Slack delivery does, and the turn's
 // final message posts back as that bot. No Orca Cloud: Zulip is reached straight from this host.
+import { randomBytes } from 'node:crypto'
 import type { ConnectorActErrorCode } from '../../shared/connector-action-contract'
 import { isQuietBotResult } from '../../shared/bot-quiet-result'
 import { runtimeConversationHost } from '../external-conversations/external-conversation-runtime-host'
@@ -264,6 +265,28 @@ export class ZulipConnector {
       { channel: channel.replace(/^#/, ''), topic },
       await this.withFiles(user, text, files)
     )
+  }
+
+  /** `orca zulip call-link`: a new room on the realm's call server, as Zulip's call button makes. */
+  async callLink(): Promise<string> {
+    const admin = this.login?.admin
+    if (!admin) {
+      throw new ZulipRefusal('connector_not_connected', "This Orca isn't connected to Zulip.")
+    }
+    // Zulip names its call server only in a client's initial state; the queue it opens is dropped.
+    const state = await admin.call<{
+      queue_id?: string
+      realm_jitsi_server_url?: string | null
+      server_jitsi_server_url?: string | null
+    }>('POST', '/register', { fetch_event_types: JSON.stringify(['realm']) })
+    if (state.queue_id) {
+      void admin.call('DELETE', '/events', { queue_id: state.queue_id }).catch(() => {})
+    }
+    const server = state.realm_jitsi_server_url ?? state.server_jitsi_server_url
+    if (!server) {
+      throw new ZulipRefusal('connector_refused', 'This Zulip has no call server set up.')
+    }
+    return `${server.replace(/\/+$/, '')}/orca-${randomBytes(6).toString('hex')}`
   }
 
   /** `orca zulip provision`: every Orca bot as a Zulip bot user, then its queues. */

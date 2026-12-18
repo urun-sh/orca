@@ -10,17 +10,21 @@ import { chatPaneKey } from '../../../external-conversations/external-conversati
 import type { VoiceTranscriptThread } from '../../../voice/voice-call-transcript'
 import { voiceCallLink } from '../../../voice/voice-host'
 import { sessionCallerOf } from '../../orchestration/addressing/orchestration-caller-identity'
+import { zulipTranscript } from '../../../zulip/zulip-bot-act'
 import { defineMethod, InvalidArgumentError, type RpcContext } from '../core'
 
 const TRANSCRIPT_POST_TIMEOUT_MS = 30_000
 
-/** Posts as the bot into the Slack thread the chat answers now, the one the link was asked from. */
+/** Posts as the bot into the Slack thread or Zulip conversation the chat answers now, the one the call was asked from. */
 export function threadTranscript(
   runtime: RpcContext['runtime'],
   botId: string,
   sessionId: string
 ): VoiceTranscriptThread | undefined {
   const target = runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(sessionId))
+  if (target?.key.source === 'zulip') {
+    return zulipTranscript(target.key.externalId)
+  }
   // A Slack conversation's id is `T:C:thread:UBOT`; its thread's ref is `slack:T:C:thread`.
   const thread =
     target?.key.source === 'slack' ? `slack:${target.key.externalId.split(':', 3).join(':')}` : null
