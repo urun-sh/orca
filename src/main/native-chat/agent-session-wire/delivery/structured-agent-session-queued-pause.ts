@@ -144,6 +144,29 @@ export async function liftRestartHoldAfterUnstartedSend(
   }
 }
 
+/** The provider never started this send's turn, so nothing reached the agent: it becomes a waiting
+ * card at the front of the queue, which runs it again. Writes no reopen mark, so nothing holds it.
+ * False when the send was no longer pending, so the caller still settles it. */
+export async function keepUnstartedSendAsCard(
+  journal: Pick<AgentSessionJournal, 'write'>,
+  fence: number,
+  clientMessageId: string
+): Promise<boolean> {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: hold-unsent returns the settled newest sequence or writer failure.
+  const result = (
+    await journal.write({
+      kind: 'hold-unsent',
+      fence,
+      hold: { cause: 'chatClosed' },
+      unrun: { only: { clientMessageId, fence } }
+    })
+  ).value as JournalWriterSettled<number | null>
+  if ('failure' in result) {
+    throw restoreJournalSqlFailure(result.failure)
+  }
+  return result.value !== null
+}
+
 /** At open: a chat whose last send was cancelled before its turn started re-drives its held cards.
  * That send may sit at an earlier fence than the one the chat reopened with. */
 export async function liftRestartHoldBehindUnstartedSend(

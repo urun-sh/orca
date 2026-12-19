@@ -1,6 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { structuredAgentSessionMessageSendMutation } from '../../../../../shared/agent-session/requests/structured-agent-session-send-mutation'
+import {
+  HOST_TEST_SESSION as SESSION,
+  hostTestMessage,
+  hostTestOperationId
+} from './structured-agent-session-host-test-data.test-fixture'
 import {
   createQueuedMessageTestRig,
+  QUEUED_RIG_CALLER,
   type QueuedMessageTestRig
 } from './structured-agent-session-queued-message-rig.test-fixture'
 import { eventually } from './structured-agent-session-queued-message-rig-provider.test-fixture'
@@ -62,4 +69,38 @@ it('rejects a handover with no provider start at 5 minutes with no provider item
       providerItemId: null
     })
   })
+})
+
+// A Zulip DM sent straight to an idle chat whose provider start never comes: no one would send it
+// again, so before this it only rode along with the asker's next message.
+it("sends a connector's message again when its provider turn never started", async () => {
+  rig = await createQueuedMessageTestRig()
+  rig.dispatch.mockImplementationOnce(() => new Promise(() => {}))
+  const bounds = holdStartBounds()
+  const id = hostTestOperationId()
+  const sent = await rig.host.send(QUEUED_RIG_CALLER, {
+    ...structuredAgentSessionMessageSendMutation({
+      sessionId: SESSION,
+      clientOperationId: id,
+      expectedRuntimeFence: 1,
+      body: { ...hostTestMessage('zulip DM 4476'), origin: 'connector' }
+    }),
+    personsMessage: true
+  })
+  expect(sent).toMatchObject({ ok: true })
+  await eventually(async () => {
+    if (rig!.host.collaboratorsForTests().sessions.get(SESSION)?.child?.phase === 'starting') {
+      await rig!.proveStart()
+    }
+    expect((await rig!.submission(id))?.handedOverAt).toBeDefined()
+  })
+  expect(bounds).toHaveLength(1)
+  bounds[0]!()
+  await eventually(async () => {
+    const sends = rig!.dispatch.mock.calls.filter((call) =>
+      JSON.stringify(call).includes('zulip DM 4476')
+    )
+    expect(sends).toHaveLength(2)
+  })
+  expect(await rig.handoff(id)).toMatchObject({ queuedMessageId: id })
 })

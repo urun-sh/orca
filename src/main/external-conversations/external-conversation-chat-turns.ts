@@ -290,11 +290,14 @@ export class ChatTurns {
       end.leave.settle()
       return endAdoptedTurn(end, this.deps.promptsAudience)
     }
-    // A turn begun in Orca never reached the conversation, so its end doesn't either.
-    if (shared && !heard) {
-      return end.leave.settle()
-    }
     void news.readTurn().then(async (turn) => {
+      const opener = turn.opener ?? turn.latestOpener
+      // A delivery a restart kept queued runs unmarked in memory; its journal still names it.
+      const redelivered = deliveredFrom(linked.link, opener?.body)
+      // A turn begun in Orca never reached the conversation, so its end doesn't either.
+      if (shared && !heard && !redelivered) {
+        return end.leave.settle()
+      }
       const reply = turnReply(linked.link, turn)
       const links = readOnce(() => this.toldLinks.next(paneKey, linked.link))
       const fill = this.deps.replyFill?.()
@@ -305,11 +308,8 @@ export class ChatTurns {
       const words = legacyTurnWords(turn, linked.link, replied, reply)
       // Mail finishing what its conversation asked (its workers' reports, another bot's answer to its
       // request) woke the chat, so the answer goes back there; other mail is answered in Orca.
-      const opener = turn.opener ?? turn.latestOpener
       const reported =
         origin === 'local' && !shared && Boolean(opener && isConversationReport(opener.body))
-      // A delivery a restart kept queued runs unmarked in memory; its journal still names it.
-      const redelivered = !shared && deliveredFrom(linked.link, opener?.body)
       if (!heard && !reported && !redelivered) {
         // No one in the thread asked: a bot's turn Orca raised tells how it went, never what it said.
         if (linked.link.bot && promptRaisedBy(linked.link, turn.opener ?? null) === 'orca') {
