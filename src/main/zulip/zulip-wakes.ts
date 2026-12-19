@@ -21,7 +21,8 @@ export async function wakeOnZulipMessage(
   roster: ZulipRoster,
   user: ZulipBotUser,
   message: ZulipMessage,
-  flags: string[]
+  flags: string[],
+  tell: (place: ZulipPlace, text: string) => Promise<void>
 ): Promise<void> {
   if (roster.isBot(message.sender_id, message.sender_email)) {
     return
@@ -54,7 +55,7 @@ export async function wakeOnZulipMessage(
   if (linked) {
     const sent = await seam.send(host, key, deliveryId, { text: asker.text, asker })
     if (sent.outcome !== 'refused' || sent.reason !== 'chat_gone') {
-      return
+      return sent.outcome === 'refused' ? tellNotTaken(tell, place, sent.reason) : undefined
     }
   }
   const { initial } = await seam.start(host, key, `${deliveryId}:start`, {
@@ -65,6 +66,21 @@ export async function wakeOnZulipMessage(
   })
   if (initial.outcome === 'refused') {
     console.warn(`[zulip] ${bot.name} refused a start: ${initial.reason}`)
+    await tellNotTaken(tell, place, initial.reason)
+  }
+}
+
+/** A refused message is never answered otherwise; a reused delivery id is a replay already handled. */
+async function tellNotTaken(
+  tell: (place: ZulipPlace, text: string) => Promise<void>,
+  place: ZulipPlace,
+  reason: string
+): Promise<void> {
+  if (reason !== 'delivery_id_reused') {
+    await tell(
+      place,
+      `I couldn't take that just now (${reason.replaceAll('_', ' ')}). Please ask again in a bit.`
+    )
   }
 }
 

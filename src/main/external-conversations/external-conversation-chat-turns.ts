@@ -1,4 +1,3 @@
-import type { AgentJournalItemBody } from '../../shared/agent-session/journal/agent-session-journal-types'
 import type { AgentStatusState } from '../../shared/agent-status/contracts/agent-status-types'
 import type { ConnectorPrompt } from '../../shared/connectors/connector-cloud-contract'
 import type { ExternalConversationLink } from '../../shared/connectors/external-conversation-link'
@@ -7,7 +6,7 @@ import { promptRaisedBy } from './external-conversation-prompt-audience'
 import { PromptTurns } from './external-conversation-prompt-turns'
 import type { LinkedConversation } from './external-conversation-links'
 import { conversationPane } from './external-conversation-types'
-import { isConversationReport } from './external-conversation-turn-opener'
+import { deliveredFrom, isConversationReport } from './external-conversation-turn-opener'
 import { turnLeave } from './external-conversation-thread-leaves'
 import { ToldWorkLinks } from './external-conversation-told-work-links'
 import { ConversationWorkers } from './external-conversation-workers'
@@ -353,19 +352,4 @@ export class ChatTurns {
     this.leadState.clear()
     this.workers.clear()
   }
-}
-
-/** The message is this conversation's delivery: stamped with it, or any connector message of a
- *  plain linked chat, which answers one conversation. */
-export function deliveredFrom(
-  link: ExternalConversationLink,
-  body: AgentJournalItemBody | undefined
-): boolean {
-  if (body?.kind !== 'message') {
-    return false
-  }
-  const from = body.connectorConversation ?? body.connectorDelivery?.conversation
-  return from
-    ? from.source === link.source && from.externalId === link.externalId
-    : !link.bot && body.origin === 'connector'
 }

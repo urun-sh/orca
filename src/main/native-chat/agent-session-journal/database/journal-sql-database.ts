@@ -200,15 +200,6 @@ export class JournalSqlDatabase {
     return result.epoch
   }
 
-  async connectorWaitingChats(): Promise<string[]> {
-    this.assertOpen()
-    const result = await this.readers.database({ kind: 'connector-waiting' })
-    if (result.kind !== 'sessions') {
-      throw new Error('journal reader returned no sessions')
-    }
-    return result.sessionIds
-  }
-
   /** In the chat's lane: a fork install moves the physical epoch that later opens must target. */
   rememberSessionEpoch(sessionId: string, epoch: string): void {
     this.conversions.rememberReady(sessionId, epoch)

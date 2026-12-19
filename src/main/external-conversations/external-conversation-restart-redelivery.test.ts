@@ -14,7 +14,10 @@ import {
 import { eventually } from '../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig-provider.test-fixture'
 import { callerFor } from './external-conversation-chat'
 import type { LinkedConversation } from './external-conversation-links'
-import { hostRedeliveryDeps, redeliverRestartKept } from './external-conversation-restart-redelivery'
+import {
+  hostRedeliveryDeps,
+  redeliverRestartKept
+} from './external-conversation-restart-redelivery'
 
 // A Zulip DM queued behind a running turn, then Orca restarted: the restart pause holds it until
 // the asker writes again, so they never got an answer.
@@ -78,6 +81,11 @@ describe('connector messages a restart kept queued', () => {
   it('leaves one older than the window to its asker', async () => {
     const card = await keptByRestart(NOW - 2 * 60 * 60 * 1000)
     expect(await redeliverRestartKept(deps())).toEqual([])
-    expect(await rig.drafts()).toEqual([{ messageId: card, state: 'waiting', paused: true }])
+    const { journal } = rig.host.collaboratorsForTests().sessions.get(SESSION)!
+    const held = (await journal.queuedMessages.pauses()).find((p) => p.reason === 'restarted')
+    expect({ held: held?.messageIds, drafts: await rig.drafts() }).toEqual({
+      held: [card],
+      drafts: [{ messageId: card, state: 'waiting' }]
+    })
   })
 })

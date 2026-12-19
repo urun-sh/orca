@@ -12,7 +12,7 @@ import type { QueuedMessageRow } from '../native-chat/agent-session-journal/queu
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { StructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-host'
 import { callerFor, chatIsIdle, envelope } from './external-conversation-chat'
-import { deliveredFrom } from './external-conversation-chat-turns'
+import { deliveredFrom } from './external-conversation-turn-opener'
 import {
   findLinksForSession,
   type ExternalConversationLinkStore,
@@ -120,7 +120,10 @@ export function hostRedeliveryDeps(
   signal: AbortSignal
 ): RestartRedeliveryDeps {
   return {
-    waitingChats: () => host.deps.journalDatabase.connectorWaitingChats(),
+    waitingChats: async () => {
+      const read = await host.deps.journalDatabase.readers.database({ kind: 'connector-waiting' })
+      return read.kind === 'sessions' ? read.sessionIds : []
+    },
     linksFor,
     queue: async (sessionId) => {
       const { queuedMessages } = (await host.conversation(sessionId)).journal
