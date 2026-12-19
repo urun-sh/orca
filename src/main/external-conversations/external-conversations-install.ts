@@ -37,6 +37,7 @@ import { usageLimitReplyPause } from './external-conversation-reply-pause'
 import { liveEmptyTurnRetry } from './external-conversation-reply-empty-retry'
 import { ConnectorReplyRecovery } from './external-conversation-reply-recovery'
 import { endRestartCutTurns, heldTurnEnds } from './external-conversation-restart-cuts'
+import { redeliverAfterRestart } from './external-conversation-restart-redelivery'
 import type { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import { canonicalOrcaSessionId } from '../runtime/orchestration/addressing/session-lineage/canonical-orca-session-id'
 import { threadActsFor } from '../../shared/bots/bot-acts-for'
@@ -213,6 +214,7 @@ export function installExternalConversations(
       seam.signal,
       restartCuts.tell
     )
+    redeliverAfterRestart(store, runtime.structuredAgentSessionLaunchContinuation, seam.signal)
     return seam
   }
   return {

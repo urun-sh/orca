@@ -309,8 +309,8 @@ export class ChatTurns {
       const opener = turn.opener ?? turn.latestOpener
       const reported =
         origin === 'local' && !shared && Boolean(opener && isConversationReport(opener.body))
-      // A delivery a restart kept queued runs unmarked in memory; its journal stamp still names it.
-      const redelivered = !shared && stampedBy(linked.link, opener?.body)
+      // A delivery a restart kept queued runs unmarked in memory; its journal still names it.
+      const redelivered = !shared && deliveredFrom(linked.link, opener?.body)
       if (!heard && !reported && !redelivered) {
         // No one in the thread asked: a bot's turn Orca raised tells how it went, never what it said.
         if (linked.link.bot && promptRaisedBy(linked.link, turn.opener ?? null) === 'orca') {
@@ -355,8 +355,17 @@ export class ChatTurns {
   }
 }
 
-/** The message was delivered from this conversation, as stamped when it was delivered. */
-function stampedBy(link: ExternalConversationLink, body: AgentJournalItemBody | undefined): boolean {
-  const from = body?.kind === 'message' ? body.connectorConversation : undefined
-  return from?.source === link.source && from.externalId === link.externalId
+/** The message is this conversation's delivery: stamped with it, or any connector message of a
+ *  plain linked chat, which answers one conversation. */
+export function deliveredFrom(
+  link: ExternalConversationLink,
+  body: AgentJournalItemBody | undefined
+): boolean {
+  if (body?.kind !== 'message') {
+    return false
+  }
+  const from = body.connectorConversation ?? body.connectorDelivery?.conversation
+  return from
+    ? from.source === link.source && from.externalId === link.externalId
+    : !link.bot && body.origin === 'connector'
 }
