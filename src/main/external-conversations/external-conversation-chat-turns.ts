@@ -1,3 +1,4 @@
+import type { AgentJournalItemBody } from '../../shared/agent-session/journal/agent-session-journal-types'
 import type { AgentStatusState } from '../../shared/agent-status/contracts/agent-status-types'
 import type { ConnectorPrompt } from '../../shared/connectors/connector-cloud-contract'
 import type { ExternalConversationLink } from '../../shared/connectors/external-conversation-link'
@@ -308,7 +309,9 @@ export class ChatTurns {
       const opener = turn.opener ?? turn.latestOpener
       const reported =
         origin === 'local' && !shared && Boolean(opener && isConversationReport(opener.body))
-      if (!heard && !reported) {
+      // A delivery a restart kept queued runs unmarked in memory; its journal stamp still names it.
+      const redelivered = !shared && stampedBy(linked.link, opener?.body)
+      if (!heard && !reported && !redelivered) {
         // No one in the thread asked: a bot's turn Orca raised tells how it went, never what it said.
         if (linked.link.bot && promptRaisedBy(linked.link, turn.opener ?? null) === 'orca') {
           endAdoptedTurn(end, this.deps.promptsAudience, turn)
@@ -323,7 +326,7 @@ export class ChatTurns {
       ;(mirrored ? mirrored.release : this.deps.emit)({
         ...ended,
         ...end.turnFor(turn),
-        origin: reported ? 'delivery' : origin,
+        origin: reported || redelivered ? 'delivery' : origin,
         ...(words ? { lastAssistantMessage: words } : {}),
         ...turnFailure(end, turn),
         ...(workLinks.length > 0 ? { links: workLinks } : {})
@@ -350,4 +353,10 @@ export class ChatTurns {
     this.leadState.clear()
     this.workers.clear()
   }
+}
+
+/** The message was delivered from this conversation, as stamped when it was delivered. */
+function stampedBy(link: ExternalConversationLink, body: AgentJournalItemBody | undefined): boolean {
+  const from = body?.kind === 'message' ? body.connectorConversation : undefined
+  return from?.source === link.source && from.externalId === link.externalId
 }
