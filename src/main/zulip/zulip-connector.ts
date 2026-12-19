@@ -135,9 +135,9 @@ export class ZulipConnector {
     this.watchSeam()
     for (const user of ready.users.values()) {
       void listenToZulipQueue(user, signal, (message, flags) => {
-        wakeOnZulipMessage(this.deps.runtime, ready, user, message, flags).catch((error: unknown) =>
-          console.warn('[zulip] could not deliver a message', error)
-        )
+        wakeOnZulipMessage(this.deps.runtime, ready, user, message, flags, (place, text) =>
+          this.send(user, place, text)
+        ).catch((error: unknown) => console.warn('[zulip] could not deliver a message', error))
       })
     }
   }

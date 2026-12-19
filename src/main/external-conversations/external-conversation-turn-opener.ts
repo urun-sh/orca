@@ -1,5 +1,9 @@
 import { orchestrationMailNotice } from '../../shared/agent-session/journal/agent-session-message-source'
-import type { AgentJournalRenderItem } from '../../shared/agent-session/journal/agent-session-journal-types'
+import type {
+  AgentJournalItemBody,
+  AgentJournalRenderItem
+} from '../../shared/agent-session/journal/agent-session-journal-types'
+import type { ExternalConversationLink } from '../../shared/connectors/external-conversation-link'
 import {
   agentJournalTurnOpener,
   type AgentJournalTurnOpenerRows
@@ -81,6 +85,21 @@ export function isConversationReport(body: AgentJournalRenderItem['body']): bool
         sender.toConversation && (sender.relation !== 'worker' || notice.mailbox.startsWith('run:'))
     )
   )
+}
+
+/** The message is this conversation's delivery: stamped with it, or any connector message of a
+ *  plain linked chat, which answers one conversation. */
+export function deliveredFrom(
+  link: ExternalConversationLink,
+  body: AgentJournalItemBody | undefined
+): boolean {
+  if (body?.kind !== 'message') {
+    return false
+  }
+  const from = body.connectorConversation ?? body.connectorDelivery?.conversation
+  return from
+    ? from.source === link.source && from.externalId === link.externalId
+    : !link.bot && body.origin === 'connector'
 }
 
 /** The latest turn's opening message, by position: the fallback when its id can't be resolved. */

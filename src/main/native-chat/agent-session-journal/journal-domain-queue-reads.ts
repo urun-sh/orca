@@ -120,6 +120,17 @@ export function journalDomainQueueAwaitsReopen(db: Database.Database, target: Ta
   return waiting !== undefined || owedDispatchedCards(db, target, () => true).length > 0
 }
 
+/** Chats with a waiting card a connector delivered, at their current epoch. */
+export function readConnectorWaitingChats(db: Database.Database): string[] {
+  return db
+    .prepare(`SELECT DISTINCT card.session_id FROM journal_queue_cards AS card INDEXED BY journal_queue_order
+      JOIN journal_chat_state AS head ON head.session_id=card.session_id AND head.epoch=card.epoch
+      WHERE card.state IN ('waiting','returned') AND card.state='waiting'
+        AND json_extract(card.payload_json,'$.body.origin')='connector'`)
+    .all()
+    .map((row) => String(row.session_id))
+}
+
 /** Clear and reopen membership are listed only for cards a pause can hold. */
 export function readJournalDomainQueuePauses(
   db: Database.Database,
