@@ -106,6 +106,16 @@ export type AcpStructuredLaunchPartDeps = {
   dataDirectory: string
 } & Pick<AcpLaunchVisualsDeps, 'logger'>
 
+function ompFastModeEnvironment(
+  agent: string,
+  options: { fastMode?: string } | undefined
+): Record<string, string> {
+  if (agent !== 'omp') {
+    return {}
+  }
+  return { URUN_LIVE_FAST: options?.fastMode === 'false' ? '0' : '1' }
+}
+
 export type AcpLaunchSettings = StructuredAgentCommandSettings &
   Partial<Pick<GlobalSettings, 'antigravityChatAuth'>>
 
@@ -193,7 +203,10 @@ export function acpStructuredLaunchPart(
     const { env, envToDelete, command, prefixArgs, spec, antigravityChatAuth, version } =
       await resolveAcpLaunchInvocation(agentSpec, accountHome, {
         resolveEnvironment: basis.baseEnvironment,
-        resolveLaunchEnv: () => basis.launchEnv(),
+        resolveLaunchEnv: () => ({
+          ...basis.launchEnv(),
+          ...ompFastModeEnvironment(spec.agent, record.options)
+        }),
         resolveCommandSettings: basis.commandSettings,
         refreshEnvironmentAfterMiss: basis.refreshAfterMissingProgram,
         resolveWorkingDirectory: basis.launchDirectory,
