@@ -38,6 +38,19 @@ const OMP_THINKING: CatalogOption = {
   )
 }
 
+const OMP_FAST_MODE: CatalogOption = {
+  id: 'fastMode',
+  label: 'Fast mode',
+  category: 'mode',
+  kind: { type: 'boolean', defaultValue: true },
+  apply: {
+    midSession: {
+      kind: 'command',
+      build: (value) => `/urun-live fast ${value === true ? 'on' : 'off'}`
+    }
+  }
+}
+
 export const OMP_SESSION_OPTION_CATALOG: AgentSessionOptionCatalog = {
   supportsWorkerLaunchPreferences: true,
   // OMP models depend on configured provider keys; unknown /model IDs fail. Seed none, discover picker rows, and retain the hook-reported current model.
@@ -59,6 +72,6 @@ export const OMP_SESSION_OPTION_CATALOG: AgentSessionOptionCatalog = {
   },
   // Saved model IDs remain launch selections even when discovery no longer lists them.
   discoveredModelsAreAuthoritative: true,
-  unknownModelOptions: [OMP_THINKING],
+  unknownModelOptions: [OMP_THINKING, OMP_FAST_MODE],
   listModels: { command: 'omp models --json', parse: parseOmpCatalogModels }
 }
