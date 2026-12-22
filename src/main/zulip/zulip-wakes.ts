@@ -22,7 +22,9 @@ export async function wakeOnZulipMessage(
   user: ZulipBotUser,
   message: ZulipMessage,
   flags: string[],
-  tell: (place: ZulipPlace, text: string) => Promise<void>
+  tell: (place: ZulipPlace, text: string) => Promise<void>,
+  // Read back after a restart, not heard on the queue. Without `followUps` only a mention or a DM.
+  missed?: { followUps: boolean }
 ): Promise<void> {
   if (roster.isBot(message.sender_id, message.sender_email)) {
     return
@@ -51,6 +53,15 @@ export async function wakeOnZulipMessage(
   }
   const host = runtimeConversationHost(runtime)
   const deliveryId = `zulip:${user.userId}:${message.id}`
+  if (missed) {
+    // An earlier process may have taken it: its delivery receipt says so.
+    const taken =
+      seam.receipts.known(key, deliveryId) || seam.receipts.known(key, `${deliveryId}:start`)
+    if (taken || (!asked && !missed.followUps)) {
+      return
+    }
+    console.log(`[zulip] ${bot.name} takes missed message ${message.id}`)
+  }
   const asker = await askerOf(roster, user, message, place, linked)
   if (linked) {
     const sent = await seam.send(host, key, deliveryId, { text: asker.text, asker })

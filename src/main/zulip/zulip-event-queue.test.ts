@@ -46,6 +46,7 @@ it('polls the same queue again on a new socket when Zulip accepts a poll and nev
   const loop = listenToZulipQueue(
     { botId: 'b1', userId: 7, fullName: 'Ada', api },
     stop.signal,
+    () => {},
     () => {}
   )
   try {
@@ -138,7 +139,8 @@ it('after a Zulip restart, a hung poll times out, the dropped queue is registere
   const loop = listenToZulipQueue(
     { botId: 'b1', userId: 7, fullName: 'Ada', api },
     stop.signal,
-    (message, flags) => received.push({ id: message.id, flags })
+    (message, flags) => received.push({ id: message.id, flags }),
+    () => {}
   )
   try {
     await until(() => polls.length === 1)

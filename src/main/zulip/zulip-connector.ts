@@ -2,12 +2,17 @@
 // continues that bot's chat through the conversation seam, as a Slack delivery does, and the turn's
 // final message posts back as that bot. No Orca Cloud: Zulip is reached straight from this host.
 import { randomBytes } from 'node:crypto'
+import { dirname, join } from 'node:path'
 import type { ConnectorActErrorCode } from '../../shared/connector-action-contract'
 import { isQuietBotResult } from '../../shared/bot-quiet-result'
 import { runtimeConversationHost } from '../external-conversations/external-conversation-runtime-host'
 import type { ExternalConversationSeam } from '../external-conversations/external-conversation-seam'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
-import { parseZulipExternalId, type ZulipPlace } from './zulip-conversation-key'
+import {
+  parseZulipExternalId,
+  type ZulipMessage,
+  type ZulipPlace
+} from './zulip-conversation-key'
 import { provisionZulipBots, type ZulipProvisioned } from './zulip-bot-users'
 import {
   ZULIP_RETRY_MAX_MS,
@@ -24,6 +29,7 @@ import {
   type ZulipLoggedIn,
   type ZulipRoster
 } from './zulip-roster'
+import { ZULIP_HANDLED_FILE, ZulipHandledMessages, missedZulipMessages } from './zulip-catch-up'
 import { wakeOnZulipMessage } from './zulip-wakes'
 
 const CREDENTIAL_CHECK_MS = 60_000
@@ -105,7 +111,9 @@ export class ZulipConnector {
       this.halt()
       if (credential) {
         this.run = new AbortController()
-        void this.begin(credential, this.run.signal)
+        this.begin(credential, this.run.signal).catch((error: unknown) =>
+          console.error('[zulip] could not start', error)
+        )
       }
       return
     }
@@ -133,12 +141,61 @@ export class ZulipConnector {
     this.roster = ready
     console.log(`[zulip] ${ready.users.size} bots on ${credential.realm}`)
     this.watchSeam()
+    const handled = await ZulipHandledMessages.load(
+      join(dirname(this.deps.credentialPath), ZULIP_HANDLED_FILE),
+      credential.realm,
+      ready.users.size
+    )
+    if (signal.aborted) {
+      return
+    }
     for (const user of ready.users.values()) {
-      void listenToZulipQueue(user, signal, (message, flags) => {
-        wakeOnZulipMessage(this.deps.runtime, ready, user, message, flags, (place, text) =>
-          this.send(user, place, text)
-        ).catch((error: unknown) => console.warn('[zulip] could not deliver a message', error))
-      })
+      const take = (message: ZulipMessage, flags: string[], missed?: { followUps: boolean }) =>
+        handled
+          .take(user.userId, message.id, () =>
+            wakeOnZulipMessage(
+              this.deps.runtime,
+              ready,
+              user,
+              message,
+              flags,
+              (place, text) => this.send(user, place, text),
+              missed
+            )
+          )
+          .catch((error: unknown) => console.warn('[zulip] could not deliver a message', error))
+      void listenToZulipQueue(
+        user,
+        signal,
+        (message, flags) => void take(message, flags),
+        () => void this.catchUp(user, handled, signal, take)
+      )
+    }
+  }
+
+  /** What was sent while this bot had no queue, taken oldest first, as its queue would have. */
+  private async catchUp(
+    user: ZulipBotUser,
+    handled: ZulipHandledMessages,
+    signal: AbortSignal,
+    take: (message: ZulipMessage, flags: string[], missed: { followUps: boolean }) => Promise<void>
+  ): Promise<void> {
+    for (let delay = ZULIP_RETRY_MIN_MS; !signal.aborted;) {
+      try {
+        const { newest, missed } = await missedZulipMessages(user, handled.since, signal)
+        for (const { message, flags } of missed) {
+          await take(message, flags, { followUps: handled.since !== null })
+        }
+        handled.caughtUp(newest)
+        return
+      } catch (error) {
+        if (signal.aborted) {
+          return
+        }
+        console.warn(`[zulip] could not read what ${user.fullName} missed; trying again`, error)
+        await zulipBackoff(delay, signal)
+        delay = Math.min(delay * 2, ZULIP_RETRY_MAX_MS)
+      }
     }
   }
 
