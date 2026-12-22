@@ -42,11 +42,16 @@ export function botAutomationSetup(
 
 /** The bot as a conversation on `setup` runs it: same folder, identity, memory and connectors. An
  *  explicit setup replaces the launch, on the bot's own agent too. */
-export function botOnSetup<B extends Pick<Bot, 'agent' | 'launch'>>(
+export function botOnSetup<B extends Pick<Bot, 'agent' | 'launch' | 'launchSource'>>(
   bot: B,
   setup: BotAgentSetup
 ): B {
-  return { ...bot, agent: setup.agent, launch: setup.launch }
+  return {
+    ...bot,
+    agent: setup.agent,
+    launch: setup.launch,
+    launchSource: setup.launch ? ('pin' as const) : undefined
+  }
 }
 
 export function chatRunAgentSetupRefusal(): string {

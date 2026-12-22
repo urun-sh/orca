@@ -6,7 +6,7 @@ import { optionalConnectorAvatarUrl } from './connector-message-asker'
 import type { NativeChatAgent } from './agent-launch/permissions/agent-chat-permission-support'
 import { LOCAL_EXECUTION_HOST_ID } from './execution-host/execution-host'
 import { BotLookAroundSchema } from './bots/bot-look-around'
-import { BotLaunchSchema } from './bots/bot-launch'
+import { BOT_LAUNCH_SOURCES, BotLaunchSchema } from './bots/bot-launch'
 import { BotTidyUpSchema } from './bots/bot-tidy-up'
 import { BotOfferAnswerSchema } from './bots/bot-offer-answers'
 import { BotCancelledWaitSchema } from './bots/bot-cancelled-waits'
@@ -205,6 +205,8 @@ export const BotSchema = z.object({
   /** The owner's model and options for `agent`; absent on older bots and dropped by older hosts. */
   // A malformed value reads as unset rather than losing the whole bot.
   launch: BotLaunchSchema.optional().catch(undefined),
+  /** Where `launch`'s model came from: pin = bot or automation config, pick = owner's chat pick. */
+  launchSource: z.enum(BOT_LAUNCH_SOURCES).optional().catch(undefined),
   notifications: BotNotificationsSchema,
   members: z.array(BotMemberSchema).max(BOT_MAX_MEMBERS),
   /** The first of slackApps, kept for readers that know one workspace (older Orcas, the phone). */

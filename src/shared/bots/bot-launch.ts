@@ -4,6 +4,7 @@ import { OptionKey } from '../rpc-contract/agent-launch/agent-launch-settings-pa
 import { parseStructuredLaunchSeedOptions } from '../native-chat/input/session-options/native-chat-session-option-defaults'
 import { AGENT_CHAT_PERMISSION_MODE_OPTION_ID } from '../agent-launch/permissions/agent-chat-permission-mode'
 import { encodeStructuredAgentSessionOptionValue } from '../agent-session/options/selection/structured-agent-session-option-codec'
+import type { Bot } from '../bot-types'
 
 const ChoiceValue = z
   .string()
@@ -34,6 +35,10 @@ export const BotLaunchSchema = z
   )
 
 export type BotLaunch = z.infer<typeof BotLaunchSchema>
+
+/** `pin`: the model is bot or automation configuration; `pick`: an owner picked it in a chat. */
+export const BOT_LAUNCH_SOURCES = ['pin', 'pick'] as const
+export type BotLaunchSource = (typeof BOT_LAUNCH_SOURCES)[number]
 
 /** The bot's launch as a new chat's seed options, or undefined when nothing seedable is picked.
  *  Values are the picker's encoded strings (fast mode is "true"), as a saved seed's are. */
@@ -103,4 +108,12 @@ export function botLaunchWithPicks(
   }
   const next = botLaunchFromChoices({ ...(model ? { model } : {}), options })
   return next && BotLaunchSchema.safeParse(next).success ? next : launch
+}
+
+/** True when `launch` is configuration (pin) and `model` is its model. */
+export function botLaunchPinsModel(
+  bot: Pick<Bot, 'launch' | 'launchSource'>,
+  model: string | undefined
+): boolean {
+  return model !== undefined && bot.launchSource === 'pin' && bot.launch?.model === model
 }
