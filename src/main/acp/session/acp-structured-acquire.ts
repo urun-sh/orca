@@ -102,9 +102,11 @@ export async function acquireAcpStructuredSession(input: {
   // Keep the last abort check and spawn synchronous when no temp directory is needed.
   const connect = await acpLaunchConnect(deps, launch, closedBeforeSpawn)
   let sharedTools: SharedToolProcessSession | null = null
+  // A chat with a provider handle loads its saved session: at the cap it may overflow too.
+  const resume = acquire.identity.providerHandle ? { pinned: deps.overflowPinned } : undefined
   const connection = connect(
     {
-      ...acpWrappedLaunch(sessionId, spec.agent, launch),
+      ...acpWrappedLaunch(sessionId, spec.agent, launch, resume),
       cwd: launch.cwd,
       ...acpProcessEnvironment(launch)
     },

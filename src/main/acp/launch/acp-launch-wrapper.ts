@@ -3,6 +3,7 @@ import {
   ACP_OVERFLOW_AGENTS,
   acpOverflowLaunchCommand
 } from '../../runtime/rpc/methods/structured-sessions/creation/acp-overflow-sessions'
+import { acpResumeOverflowCommand } from '../../runtime/rpc/methods/structured-sessions/creation/structured-agent-session-admission'
 
 /** A program that runs an omp worker elsewhere (a sandbox shim); unset keeps every worker local. */
 export const ACP_WORKER_COMMAND_ENV = 'ORCA_ACP_WORKER_COMMAND'
@@ -18,15 +19,19 @@ function acpWorkerLaunchCommand(sessionId: string, agent: string): string | null
     : null
 }
 
-/** What a session's agent is spawned as: a worker, or a chat that overflowed the admission cap,
- *  runs under its command, given the agent's argv after `--`; any other runs the agent itself. */
+/** What a session's agent is spawned as: a worker, or a chat that overflowed the admission cap (a new
+ *  one at admission, a `resume` at launch), runs under its command, given the agent's argv after
+ *  `--`; any other runs the agent itself. */
 export function acpWrappedLaunch(
   sessionId: string,
   agent: string,
-  launch: { command: string; args: string[] }
+  launch: { command: string; args: string[] },
+  resume?: { pinned?: (sessionId: string) => boolean }
 ): { command: string; args: string[] } {
   const wrapper =
-    acpWorkerLaunchCommand(sessionId, agent) ?? acpOverflowLaunchCommand(sessionId, agent)
+    acpWorkerLaunchCommand(sessionId, agent) ??
+    acpOverflowLaunchCommand(sessionId, agent) ??
+    (resume ? acpResumeOverflowCommand(sessionId, agent, resume.pinned) : null)
   return wrapper
     ? { command: wrapper, args: ['--', launch.command, ...launch.args] }
     : { command: launch.command, args: launch.args }

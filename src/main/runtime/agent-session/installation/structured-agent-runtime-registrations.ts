@@ -220,6 +220,7 @@ function createAcpAdapter(
       onChildWorkEvidence: (sessionId, evidence, producer) =>
         context.host()?.publishChildWorkEvidence(sessionId, evidence, producer),
       ...(deps.readProcessStartTime ? { readProcessStartTime: deps.readProcessStartTime } : {}),
+      ...(deps.acpOverflowPinned ? { overflowPinned: deps.acpOverflowPinned } : {}),
       onDispatchSettledLate: followUps.onDispatchSettledLate,
       logger: deps.logger,
       onEvent: context.deliverLifecycle

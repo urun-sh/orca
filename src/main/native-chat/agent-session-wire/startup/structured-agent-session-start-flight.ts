@@ -62,8 +62,8 @@ export class StructuredAgentSessionStartFlights {
   }
 
   /** Distinct sessions among `loaded` and those still starting, which have no indexed child yet. */
-  countWith(loaded: readonly string[]): number {
-    return new Set([...loaded, ...this.flying.keys()]).size
+  idsWith(loaded: readonly string[]): ReadonlySet<string> {
+    return new Set([...loaded, ...this.flying.keys()])
   }
 
   isCurrent(sessionId: string, attemptId: string): boolean {

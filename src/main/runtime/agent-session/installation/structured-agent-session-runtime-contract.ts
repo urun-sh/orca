@@ -60,6 +60,8 @@ export type StructuredAgentSessionRuntimeDeps = StructuredAgentSessionTransportO
   assertQueuedMessageAllowed?: StructuredAgentSessionHostDeps['assertQueuedMessageAllowed']
   usageLimitAutoContinue?: StructuredAgentSessionHostDeps['usageLimitAutoContinue']
   idleSweep?: StructuredAgentSessionHostDeps['idleSweep']
+  /** A chat that never leaves this host for ORCA_ACP_OVERFLOW_COMMAND when its agent resumes. */
+  acpOverflowPinned?: (sessionId: string) => boolean
   /** What a chat saved before its agent had modes ran with; fills that chat's mode once. */
   resolveAgentFullAccess?: (agent: string) => boolean
   /** The user's per-agent environment overlay from settings, laid over every agent's base env. */

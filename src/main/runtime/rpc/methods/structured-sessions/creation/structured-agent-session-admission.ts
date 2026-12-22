@@ -74,7 +74,8 @@ export class NewChatAdmissionQueue {
   constructor(
     private readonly deps: {
       cap: () => number
-      liveCount: () => number
+      /** Live chat sessions, `exclude` (a chat starting again) not among them. */
+      liveCount: (exclude?: string) => number
       log?: (line: string) => void
       now?: () => number
       pollMs?: number
@@ -106,6 +107,18 @@ export class NewChatAdmissionQueue {
       this.admittedStarting--
       this.pump()
     }
+  }
+
+  /** A chat whose agent starts again never waits; it overflows when a new chat would wait and
+   *  `overflow` accepts. Its own start is not counted against the cap. */
+  resumeOverflows(sessionId: string, overflow: () => boolean): boolean {
+    if ((this.waiters.length === 0 && this.hasFreeSlot(sessionId)) || !overflow()) {
+      return false
+    }
+    this.log(
+      `resumed chat overflows: ${this.liveCount(sessionId)} live agent sessions at admission cap ${this.deps.cap()}`
+    )
+    return true
   }
 
   private admit(signal?: AbortSignal): Promise<void> {
@@ -209,13 +222,13 @@ export class NewChatAdmissionQueue {
     )
   }
 
-  private hasFreeSlot(): boolean {
+  private hasFreeSlot(exclude?: string): boolean {
     const cap = this.deps.cap()
-    return cap === 0 || this.liveCount() < cap
+    return cap === 0 || this.liveCount(exclude) < cap
   }
 
-  private liveCount(): number {
-    return this.deps.liveCount() + this.admittedStarting
+  private liveCount(exclude?: string): number {
+    return this.deps.liveCount(exclude) + this.admittedStarting
   }
 
   private now(): number {
@@ -229,13 +242,18 @@ export class NewChatAdmissionQueue {
 
 const newChatAdmissionQueue = new NewChatAdmissionQueue({
   cap: () => newChatAdmissionCap(),
-  liveCount: () => {
+  liveCount: (exclude) => {
     const host = getStructuredAgentSessionHost()
     if (!host) {
       return 0
     }
-    const overflowing = host.loadedSessionIds().filter((id) => acpOverflowSessions.has(id)).length
-    return host.chatSessionCount() - overflowing
+    let live = 0
+    for (const id of host.chatSessionIds()) {
+      if (id !== exclude && !acpOverflowSessions.has(id)) {
+        live++
+      }
+    }
+    return live
   },
   evictIdle: async () =>
     (await getStructuredAgentSessionHost()?.evictForAdmission(
@@ -263,6 +281,8 @@ export function withNewChatAdmission<T>(
   if (args.exempt) {
     return start()
   }
+  // Not a new start: the chat may already hold a slot, so waiting could wait on itself, and marking
+  // it overflow would uncount a running local agent. A spawn it causes is decided at launch.
   if (
     args.sessionId &&
     getStructuredAgentSessionHost()?.deps.store.getConversation(args.sessionId)
@@ -282,4 +302,25 @@ export function withNewChatAdmission<T>(
         }
       : undefined
   return newChatAdmissionQueue.run(start, signal, overflow)
+}
+
+/** The overflow command an omp chat resuming its agent launches under: set when the cap is full or
+ *  new chats wait, unless the chat is `pinned` to this host. An overflowed chat stays overflowed. */
+export function acpResumeOverflowCommand(
+  sessionId: string,
+  agent: string,
+  pinned?: (sessionId: string) => boolean
+): string | null {
+  const command = acpOverflowCommand()
+  if (!command || !ACP_OVERFLOW_AGENTS.has(agent)) {
+    return null
+  }
+  const overflows = newChatAdmissionQueue.resumeOverflows(sessionId, () => {
+    if (pinned?.(sessionId)) {
+      return false
+    }
+    acpOverflowSessions.add(sessionId)
+    return true
+  })
+  return overflows ? command : null
 }

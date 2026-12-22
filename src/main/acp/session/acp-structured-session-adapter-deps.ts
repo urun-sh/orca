@@ -60,4 +60,6 @@ export type AcpStructuredSessionAdapterDeps = {
   stopGraceMs?: number
   optionWriteTimeoutMs?: number
   isWindowsProcessStartTimeAvailable?: () => boolean
+  /** A chat that never leaves this host for the admission overflow command when it resumes. */
+  overflowPinned?: (sessionId: string) => boolean
 }
