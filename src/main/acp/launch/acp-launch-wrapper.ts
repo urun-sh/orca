@@ -8,6 +8,10 @@ import { acpResumeOverflowCommand } from '../../runtime/rpc/methods/structured-s
 /** A program that runs an omp worker elsewhere (a sandbox shim); unset keeps every worker local. */
 export const ACP_WORKER_COMMAND_ENV = 'ORCA_ACP_WORKER_COMMAND'
 
+/** A program every omp launch runs through, outermost (the host's root-agent gate): it is given the
+ *  wrapped argv after `--` and decides where the agent runs. Unset launches as wrapped. */
+export const ACP_ROOT_COMMAND_ENV = 'ORCA_ACP_ROOT_COMMAND'
+
 /** The worker command a session launches under, or null when it is no worker or the env is unset.
  *  Resolves the worker like the child's seal does, so a /clear successor stays a worker. */
 function acpWorkerLaunchCommand(sessionId: string, agent: string): string | null {
@@ -32,7 +36,9 @@ export function acpWrappedLaunch(
     acpWorkerLaunchCommand(sessionId, agent) ??
     acpOverflowLaunchCommand(sessionId, agent) ??
     (resume ? acpResumeOverflowCommand(sessionId, agent, resume.pinned) : null)
-  return wrapper
+  const wrapped = wrapper
     ? { command: wrapper, args: ['--', launch.command, ...launch.args] }
     : { command: launch.command, args: launch.args }
+  const root = ACP_OVERFLOW_AGENTS.has(agent) ? process.env[ACP_ROOT_COMMAND_ENV]?.trim() : undefined
+  return root ? { command: root, args: ['--', wrapped.command, ...wrapped.args] } : wrapped
 }
