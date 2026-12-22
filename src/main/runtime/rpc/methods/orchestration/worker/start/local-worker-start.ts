@@ -50,6 +50,7 @@ import {
 } from '../../../../../orchestration/workers/launch/worker-start-card'
 import { rebindReusedStructuredWorker } from '../../structured-workers/orchestration-structured-worker-session'
 import { placedWorkerParty, type WorkerFollowUp } from '../follow-up/worker-follow-up-placement'
+import { awaitWorkerPlacement, WORKER_PLACEMENT_TIMEOUT_MS } from './readiness/worker-start-waits'
 
 export async function startLocalWorker(args: {
   params: WorkerStartInput
@@ -193,23 +194,29 @@ export async function startLocalWorker(args: {
     })
   }
   try {
-    placed = await placeWorkerAgent({
-      runtime,
-      db,
-      dispatchId: started.dispatch.id,
-      taskId: task.id,
-      params,
-      requestedWorktree,
-      creationTarget,
-      orchestrationRunId: run.id,
-      resolvedWorktree,
-      mode,
-      agent,
-      launch,
-      effects,
-      onStage,
-      followUp: args.followUp
-    })
+    placed = await awaitWorkerPlacement(
+      started.dispatch.id,
+      Math.max(WORKER_PLACEMENT_TIMEOUT_MS, params.timeoutMs ?? 0),
+      (signal) =>
+        placeWorkerAgent({
+          runtime,
+          db,
+          dispatchId: started.dispatch.id,
+          taskId: task.id,
+          params,
+          requestedWorktree,
+          creationTarget,
+          orchestrationRunId: run.id,
+          resolvedWorktree,
+          mode,
+          agent,
+          launch,
+          effects,
+          onStage,
+          followUp: args.followUp,
+          signal
+        })
+    )
     // New worktrees resolve host support after creation, so the final mode receipt may differ from preflight.
     mode = placed.mode
     resolvedWorktree = placed.worktree

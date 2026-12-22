@@ -73,6 +73,8 @@ type WorkerAgentPlacementArgs = {
   onStage: (stage: string) => void
   /** A follow-up continuing a worker; a closed one is brought back in place of a launch. */
   followUp?: WorkerFollowUp | undefined
+  /** Aborted once the start gave up on this placement: no agent may start after that. */
+  signal: AbortSignal
 }
 
 /** Setup evidence for existing placements and failures before placement creation. */
@@ -143,6 +145,7 @@ async function launchWorkerAgent(
   try {
     launched = await withPhaseSpan('worker_start.agent_launch', () =>
       executeAgentLaunch({
+        signal: args.signal,
         runtime: args.runtime,
         intent: {
           agent,
@@ -208,8 +211,16 @@ async function launchWorkerAgent(
         )
       })
     )
+    // Given up on while the agent was being made: nothing will ever brief it.
+    args.signal.throwIfAborted()
   } catch (error) {
-    // The caller only sees a returned placement, so a session made before this throw is ours.
+    // The caller only sees a returned placement, so what was made before this throw is ours.
+    const unbriefed = created?.terminalHandle ?? terminalCreation?.handle
+    if (args.signal.aborted && unbriefed) {
+      await args.runtime.closeTerminal(unbriefed).catch((closeError: unknown) => {
+        console.warn('[orchestration] closing a late worker terminal failed', unbriefed, closeError)
+      })
+    }
     await tearDownFailedWorkerStart({
       runtime: args.runtime,
       structuredSession,
