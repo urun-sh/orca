@@ -2,14 +2,14 @@ import * as z from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { requiredString } from './rpc-param-primitives'
 
-// Zulip's own upload limit is 25 MB a file; a reply takes the same count as Slack's.
+// Zulip's own upload limit is 25 MiB a file; a reply takes the same count as Slack's.
+export const ZULIP_MAX_FILE_BYTES = 25 * 1024 * 1024
 const ZULIP_MAX_FILES = 10
-const ZULIP_MAX_FILE_BASE64 = Math.ceil((25 * 1024 * 1024) / 3) * 4
 
 const ZulipFileParam = z.object({
   name: z.string().trim().min(1).max(200),
-  // The file's bytes, base64.
-  data: z.string().max(ZULIP_MAX_FILE_BASE64)
+  // Where `agentSessionAttachment.uploadCommit` put the bytes: one RPC message is too small for them.
+  path: z.string().min(1).max(4096)
 })
 
 const words = z.string().max(20_000).optional()

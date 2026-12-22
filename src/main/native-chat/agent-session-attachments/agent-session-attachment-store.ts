@@ -3,7 +3,7 @@
 import { readAttachmentTextChunk } from './agent-session-attachment-text-read'
 import type { AttachmentTextRequest } from '../../../shared/attachment-text/attachment-text-source'
 import { createHash, randomUUID } from 'node:crypto'
-import { access, appendFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import {
   sanitizeAgentSessionAttachmentName,
@@ -242,6 +242,14 @@ export class AgentSessionAttachmentStore {
   /** Refuse out-of-store paths and previews exceeding the remote reply budget. */
   readTextChunk(request: AttachmentTextRequest, maxContentBytes?: number) {
     return readAttachmentTextChunk(this.rootDir, request, maxContentBytes)
+  }
+
+  /** A committed upload's bytes, for a host that sends them on; refuses any other path. */
+  async readUpload(filePath: string): Promise<Buffer> {
+    if (!parseAgentSessionAttachmentStorePath(this.rootDir, filePath)) {
+      throw new Error(NOT_FOUND)
+    }
+    return readFile(filePath)
   }
 
   async readPreview(filePath: string, maxContentBytes?: number): Promise<RuntimeFilePreviewResult> {

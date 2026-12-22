@@ -13,6 +13,8 @@ type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 export const ZULIP_CALL_DEADLINE_MS = 30_000
 /** GET /events: Zulip answers a long-poll with a heartbeat within ~45 s, so past this the socket is dead. */
 export const ZULIP_POLL_DEADLINE_MS = 90_000
+/** A file's POST: 25 MiB through the proxy can outlast an ordinary call. */
+export const ZULIP_UPLOAD_DEADLINE_MS = 120_000
 // Below the proxy's and Zulip's keep-alive, so an idle socket is closed here before it is reused dead.
 const ZULIP_IDLE_SOCKET_MS = 15_000
 export const ZULIP_TIMEOUT = 'TIMEOUT'
@@ -112,9 +114,10 @@ export class ZulipApi {
     path: string,
     params: Params,
     files: ZulipFilePart[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    deadlineMs?: number
   ): Promise<T> {
-    return this.send<T>(method, path, multipart(params, files), signal)
+    return this.send<T>(method, path, multipart(params, files), signal, deadlineMs)
   }
 
   /** Uploads one file; returns the path a message links it by (`/user_uploads/...`). */
@@ -124,7 +127,8 @@ export class ZulipApi {
       '/user_uploads',
       {},
       [{ field: 'file', name, bytes }],
-      signal
+      signal,
+      ZULIP_UPLOAD_DEADLINE_MS
     )
     return answer.url
   }
