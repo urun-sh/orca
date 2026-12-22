@@ -8,13 +8,7 @@ import {
 } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import { StructuredAgentSessionInputNotAdmitted } from './structured-agent-session-input-admission'
 import type { AgentSessionHandoverContext } from '../host/structured-agent-session-host-types'
-import {
-  agentSessionFailureFact,
-  providerDiagnosticOf
-} from '../../../../shared/agent-session/failures/agent-session-failure'
-import type { AgentSessionExecutionOptions } from '../../../../shared/agent-session/options/protocol/agent-session-execution-options'
-import { isAbortSignalReason } from '../../../../shared/concurrency/abort-signal-reason'
-import { isAgentSessionOptionRejectedError } from '../options/structured-agent-session-option-error'
+import { agentSessionFailureFact } from '../../../../shared/agent-session/failures/agent-session-failure'
 import { agentSessionFailureWords } from '../../../../shared/agent-session/failures/agent-session-failure-words'
 import { resolveHandover } from '../operations/structured-agent-session-operation-settlement'
 import { readContextStructuredAgentSessionTurnScope } from '../observations/structured-agent-session-read-work'
@@ -32,6 +26,15 @@ import {
   beginStructuredAgentSessionHandover,
   whileStructuredAgentSessionHandingOver
 } from './structured-agent-session-handing-over'
+import {
+  keepUnstartedSendAsCard,
+  liftRestartHoldAfterUnstartedSend
+} from './structured-agent-session-queued-pause'
+import {
+  cancelledDispatch,
+  dispatchSafely,
+  HandoverStartExpired
+} from './structured-agent-session-dispatch-start'
 
 /** One input operation runs provider work outside ordering and commits its result inside it. */
 export type StructuredAgentSessionPendingHandover = {
@@ -75,6 +78,7 @@ export async function beginSubmissionHandover(
   let ownsChild = stillCurrent
   let closing: UnsentSendHold['cause'] | undefined
   let unwritten = false
+  let startExpired = false
   const release = ctx.deliveryOrder?.activateSend(ctx.sessionId, clientMessageId)
   // Pending rows precede the adapter’s held-send evidence.
   const released = beginStructuredAgentSessionHandover(
@@ -161,6 +165,7 @@ export async function beginSubmissionHandover(
               if (error.outcome) {
                 unwritten = true
                 outcome = error.outcome
+                startExpired = error instanceof HandoverStartExpired
                 break
               }
               if (!ctx.continueInput) {
@@ -199,17 +204,30 @@ export async function beginSubmissionHandover(
           markStructuredAgentSessionInputUnadmitted(ctx.journal, clientMessageId, released, false)
           attempt?.end()
         }
+        // A connector's message has no one to send it again: it waits as a card instead of riding
+        // along only with its asker's next message.
+        const keep = startExpired && !queued && body.origin === 'connector'
         // Provider proof must precede the host tail that may be closing its child.
-        if (outcome?.state !== 'unknown' && (!unwritten || !closing)) {
+        if (outcome?.state !== 'unknown' && !keep && (!unwritten || !closing)) {
           await resolveHandover(ctx, clientMessageId, outcome)
         }
         await commit(async () => {
+          if (
+            keep &&
+            !closing &&
+            !(await keepUnstartedSendAsCard(ctx.journal, ctx.fence, clientMessageId))
+          ) {
+            await resolveHandover(ctx, clientMessageId, outcome)
+          }
           if (outcome?.state === 'unknown') {
             await resolveHandover(
               { ...ctx, fence: ctx.record()?.lease.runtimeFence ?? ctx.fence },
               clientMessageId,
               outcome
             )
+          }
+          if (outcome?.state === 'rejected' && !closing) {
+            await liftRestartHoldAfterUnstartedSend(ctx.journal, ctx.fence, outcome.rejection)
           }
           if (unwritten && closing) {
             await (closing && ctx.holdClosedInput
@@ -232,73 +250,5 @@ export async function beginSubmissionHandover(
         released()
       }
     }
-  }
-}
-
-/** Adapter throws may be lost replies; never resend. Only explicit rejection proves non-delivery. */
-async function dispatchSafely(
-  ctx: AgentSessionHandoverContext,
-  clientMessageId: string,
-  body: AgentJournalMessageItem,
-  requestedAt: number,
-  executionOptions: AgentSessionExecutionOptions | undefined,
-  queued: boolean,
-  isCurrent: () => boolean,
-  prepare: (fence: number) => Promise<AgentJournalMessageItem>,
-  signal?: AbortSignal
-): Promise<AgentSessionDispatchOutcome> {
-  const { admitFreshInput } = ctx
-  try {
-    const outcome = await ctx.adapter.dispatch({
-      sessionId: ctx.sessionId,
-      clientMessageId,
-      body,
-      ...(executionOptions ? { executionOptions } : {}),
-      ...(signal ? { signal } : {}),
-      ...(admitFreshInput
-        ? {
-            admitFreshInput: (enqueue, _signal, kind) =>
-              admitFreshInput(enqueue, signal, prepare, kind)
-          }
-        : {}),
-      isCurrent,
-      fence: ctx.fence,
-      requestedAt,
-      onInputPreparation: ctx.recordRanOptions?.prepareInput,
-      onExecutionSnapshot: ctx.recordRanOptions?.checkpoint
-    })
-    return outcome
-  } catch (error) {
-    if (error instanceof StructuredAgentSessionInputNotAdmitted) {
-      throw error
-    }
-    // This signal affects preparation only; its original reason proves no provider write.
-    if (isAbortSignalReason(signal, error)) {
-      throw new StructuredAgentSessionInputNotAdmitted(cancelledDispatch(queued))
-    }
-    if (isAgentSessionOptionRejectedError(error)) {
-      return {
-        state: 'rejected',
-        ...agentSessionFailureWords(
-          error.rejection ??
-            agentSessionFailureFact('providerRejected', { detail: providerDiagnosticOf(error) }),
-          { ...ctx.failureTextContext, surface: 'rejection' }
-        )
-      }
-    }
-    return { state: 'unknown', reason: error instanceof Error ? error.message : String(error) }
-  }
-}
-
-/** Non-delivery proof applies only to queued handoffs; direct sends still owe stopped-history handling. */
-function cancelledDispatch(
-  neverReachedAgent: boolean
-): Extract<AgentSessionDispatchOutcome, { state: 'rejected' }> {
-  return {
-    state: 'rejected',
-    ...agentSessionFailureWords(
-      agentSessionFailureFact('cancelled', neverReachedAgent ? { neverReachedAgent } : {}),
-      { surface: 'rejection' }
-    )
   }
 }

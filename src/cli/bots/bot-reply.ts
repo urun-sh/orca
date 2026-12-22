@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { ORCA_SCRUB_SAFE_PANE_ENV } from '../../shared/agent-hook-listener/transport/agent-hook-scrub-safe-env'
 import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { hasHtmlFenceCandidate } from '../../shared/markdown/html-document-fences'
@@ -45,7 +46,7 @@ const REPLY_UNAVAILABLE_CODES = new Set(['connector_not_connected', 'connectors_
 // Each says what was true and what to do instead; a Home chat or automation run is the common case.
 const REPLY_REFUSALS: Readonly<Record<string, string>> = {
   not_a_cloud_conversation:
-    "Nothing was posted: this chat isn't attached to a Slack, GitHub, Linear or Discord thread on this host. A reply works only in a conversation someone started by messaging the bot there, or an event's run that answers in its thread. Your Home chat has none, and an automation run has one only when its results go to the event's thread (--results-to thread); put it in your final message, which goes wherever this chat's results go.",
+    "Nothing was posted: this chat isn't attached to a Slack, GitHub, Linear, Discord or Zulip thread on this host. A reply works only in a conversation someone started by messaging the bot there, or an event's run that answers in its thread. Your Home chat has none, and an automation run has one only when its results go to the event's thread (--results-to thread); put it in your final message, which goes wherever this chat's results go.",
   bot_chat_reply:
     'Nothing was posted: this is your Chat, which has no one conversation to post into. Your final message is posted when you finish.',
   not_this_bots_conversation:
@@ -122,7 +123,29 @@ async function replyWithFiles(
 ): Promise<
   RuntimeRpcSuccess<ActionResult & { place?: string; posts: number; unconfirmed?: true }>
 > {
-  return postStaged(client, sessionId, await stageReplyFiles(client, sessionId, files), text)
+  const staged = await stageReplyFiles(client, sessionId, files).catch((error: unknown) => {
+    if (error instanceof RuntimeClientError && error.code === 'zulip_files_inline') {
+      return null
+    }
+    throw error
+  })
+  if (staged === null) {
+    // Zulip takes the bytes with the reply, from this host rather than Orca Cloud.
+    const inline = await Promise.all(
+      files.map(async (file) => ({
+        name: file.name,
+        data: (await readFile(file.path)).toString('base64')
+      }))
+    )
+    return client
+      .call<ActionResult & { place?: string; posts: number }>(
+        'zulip.reply',
+        { sessionId, ...withText(text), files: inline },
+        { timeoutMs: REPLY_TIMEOUT_MS }
+      )
+      .catch(refusalOf)
+  }
+  return postStaged(client, sessionId, staged, text)
 }
 
 /** One reply naming the staged files, with the words, as one post. */

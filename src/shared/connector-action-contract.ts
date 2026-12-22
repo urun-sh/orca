@@ -183,6 +183,10 @@ export const CONNECTOR_ACT_ERROR_CODES = [
   'leave_unavailable',
   'thread_mute_not_saved',
   // A leave whose save's outcome is unknown: it may have taken.
-  'leave_unconfirmed'
+  'leave_unconfirmed',
+  // `bot reply --file` in Zulip: the CLI sends the bytes with the reply instead of staging them.
+  'zulip_files_inline',
+  // A Zulip reply or post from a bot `orca zulip provision` hasn't made a Zulip user for yet.
+  'zulip_not_provisioned'
 ] as const
 export type ConnectorActErrorCode = (typeof CONNECTOR_ACT_ERROR_CODES)[number]

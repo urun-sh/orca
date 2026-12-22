@@ -7,16 +7,12 @@ import type { BotAutomationSessions } from '../automations/bot-automation-launch
 import type { BotRunSend } from './bot-run-turn-watch'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { StructuredSessionTurnOutcome } from '../runtime/orchestration/turn-delivery/send-agent-turn'
-import {
-  botMessageBody,
-  runtimeBotChats,
-  startBotSession,
-  type BotRunFields,
-  type botChatSessions
-} from './bot-chat-session'
+import { runtimeBotChats, startBotSession, type botChatSessions } from './bot-chat-session'
+import { botMessageBody, type BotRunFields } from './bot-run-fields'
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { chatIsIdle, stopChat } from '../external-conversations/external-conversation-chat'
-import { botChatTakingMail } from '../runtime/rpc/methods/bots-chats'
+import { botChatTakingMail, botChatTakingMailNow } from '../runtime/rpc/methods/bots-chats'
+import { hostsLiveCall } from '../voice/voice-call-hosts'
 import { botChatGone } from '../runtime/integrations/automations/runtime-automation-target'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import { sendBotGroupAutomationRun } from './bot-group-automation-run'
@@ -26,6 +22,8 @@ export type BotAutomationSessionDependencies = {
   chats: Pick<ReturnType<typeof botChatSessions>, 'sendToChat' | 'sendToSession'>
   /** The session running one of the bot's chats that takes mail; null when it is gone. */
   chatTakingMail: (bot: Bot, chatId: string) => Promise<{ sessionId: string } | null>
+  /** The session running the bot's Chat now; null when it has none yet. Never creates it. */
+  homeChatSession: (bot: Bot) => string | null
   /** A new conversation in the bot's home, started by the message; resolves to its session id. */
   startSession: (
     bot: Bot,
@@ -134,7 +132,16 @@ export function botAutomationSessions(
     sendToSession: async (bot, sessionId, text, run) =>
       chatThatTookIt(await deps.chats.sendToSession(bot.id, sessionId, text, run)),
     sendToChat: async (bot, text, run) =>
-      chatThatTookIt(await deps.chats.sendToChat(bot.id, text, undefined, run))
+      chatThatTookIt(await deps.chats.sendToChat(bot.id, text, undefined, run)),
+    inLiveCall: async (bot, destination) => {
+      const sessionId =
+        destination.kind === 'session'
+          ? destination.sessionId
+          : destination.kind === 'bot-chat'
+            ? (await deps.chatTakingMail(bot, destination.chatId))?.sessionId
+            : deps.homeChatSession(bot)
+      return sessionId !== undefined && sessionId !== null && hostsLiveCall(sessionId)
+    }
   }
 }
 
@@ -142,6 +149,10 @@ export function runtimeBotAutomationSessions(runtime: OrcaRuntimeService): BotAu
   const sessions = botAutomationSessions({
     chats: runtimeBotChats(runtime),
     chatTakingMail: (bot, chatId) => botChatTakingMail(runtime, bot, chatId),
+    homeChatSession: (bot) =>
+      bot.chatSessionId
+        ? (botChatTakingMailNow(runtime, bot, bot.chatSessionId)?.sessionId ?? bot.chatSessionId)
+        : null,
     startSession: (bot, message, actsFor, sessionId, gates) =>
       startBotSession(runtime, bot, {
         message,

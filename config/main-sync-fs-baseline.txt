@@ -3,6 +3,7 @@
 # Startup-only or one-shot uses are fine to keep; per-RPC, per-spawn, per-focus or per-poll uses are the target.
 # This is a RATCHET: counts may only go DOWN.
 # Prune after removing calls: pnpm check:main-sync-fs-ratchet --prune
+4 src/main/acp/session/acp-omp-process-tree.ts
 2 src/main/agent-hooks/installation/configuration/hook-config-write-path.ts
 6 src/main/agent-hooks/installation/configuration/hooks-json-write.ts
 6 src/main/agent-hooks/installation/scripts/locked-executable-rename.ts
@@ -26,6 +27,7 @@
 2 src/main/artifacts/artifact-share-record-store.ts
 1 src/main/automations/external-managers/external-manager-discovery.ts
 2 src/main/bots/bot-access-request-watch.ts
+3 src/main/bots/bot-budget-admission-file.ts
 1 src/main/bots/bot-look-around-store.ts
 3 src/main/bots/bot-tool-credentials.ts
 1 src/main/bots/bot-tool-secret-scrub.ts
@@ -512,6 +514,7 @@
 6 src/main/updater/serve-update-handoff.ts
 2 src/main/usage/provider-lifecycle/usage-provider-store-lifecycle.ts
 1 src/main/usage/scan-worker/usage-scan-worker-spawn.ts
+1 src/main/voice/voice-host.ts
 1 src/main/warp-themes/discovery.ts
 1 src/main/webhooks/webhook-call-file.ts
 2 src/main/webhooks/webhook-host-ledger.ts

@@ -18,6 +18,7 @@ import {
   updateQueuedStructuredAgentMessage
 } from './structured-agent-session-queued-edit'
 import { moveQueuedStructuredAgentMessage } from './structured-agent-session-queued-move'
+import { liftRestartHoldBehindUnstartedSend } from './structured-agent-session-queued-pause'
 
 /** Read host context lazily during field initialization; session touch renews idle activity. */
 export function wireStructuredAgentSessionQueuedMessages(
@@ -121,6 +122,26 @@ export function wireStructuredAgentSessionQueuedMessages(
             })
           )
       })
+      if (journal) {
+        void context()
+          .serialize(sessionId, async () => {
+            if (sessions.get(sessionId)?.journal === journal) {
+              await liftRestartHoldBehindUnstartedSend(
+                journal,
+                structuredAgentSessionConversationFence(context().deps.store, sessionId)
+              )
+            }
+          })
+          .then(
+            () => drain.schedule(sessionId),
+            (error: unknown) =>
+              context().deps.logger.warn('re-driving cards behind an unstarted send failed', {
+                scope: 'queued-restart-hold',
+                sessionId,
+                error
+              })
+          )
+      }
       drain.schedule(sessionId)
     },
     queuedMessageUpdate: (

@@ -198,6 +198,7 @@ import {
   BotItemsSet,
   BotItemsShow
 } from './bots-items-params'
+import { BotJoin, BotLeave } from './bots-join-params'
 import {
   BotConnectorOffer,
   BotConnectors,
@@ -1103,6 +1104,7 @@ import {
   WorktreeTeardownMissingTerminalsParams
 } from './workspaces/worktree-params'
 import { WorktreeAdoptProvisionedRoot } from './workspaces/worktree-provisioned-root-params'
+import { ZulipPost, ZulipReply } from './zulip-params'
 import { RepoIconDataUrlsParams } from '../sidebar-list/catalog/repo-icon-data-urls-contract'
 import { SidebarInputsReadParams } from '../sidebar-list/feed/sidebar-inputs-feed-contract'
 import {
@@ -1356,7 +1358,9 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.items.owner.status': BotItemsOwnerStatus,
   'bots.items.set': BotItemsSet,
   'bots.items.show': BotItemsShow,
+  'bots.join': BotJoin,
   'bots.kickoff.retry': BotChat,
+  'bots.leave': BotLeave,
   'bots.linear.members': BotLinearMembers,
   'bots.linear.setDefaultBot': BotLinearDefaultBot,
   'bots.linear.state': null,
@@ -2335,7 +2339,11 @@ export const RPC_PARAMS_BY_METHOD = {
   'worktree.set': WorktreeSet,
   'worktree.show': WorktreeShow,
   'worktree.sleep': WorktreeSleepParams,
-  'worktree.teardownMissingTerminals': WorktreeTeardownMissingTerminalsParams
+  'worktree.teardownMissingTerminals': WorktreeTeardownMissingTerminalsParams,
+  'zulip.callLink': null,
+  'zulip.post': ZulipPost,
+  'zulip.provision': null,
+  'zulip.reply': ZulipReply
 } as const
 
 // Why: these methods bind a schema the shared contract cannot hold because its value

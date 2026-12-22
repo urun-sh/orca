@@ -22,7 +22,8 @@ export function conversationPlaceLabel(
     // owner/repo#12 reads as repo#12.
     return GITHUB_REPO_THREAD.exec(place.id)?.[1] ?? place.id
   }
-  return source === 'linear' ? place.id : null
+  // A Zulip asker's place is already its label: "#general > deploys".
+  return source === 'linear' || source === 'zulip' ? place.id : null
 }
 
 /** Named once: a link that already has its place is never looked up again. */

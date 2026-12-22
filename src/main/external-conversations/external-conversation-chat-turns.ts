@@ -6,7 +6,7 @@ import { promptRaisedBy } from './external-conversation-prompt-audience'
 import { PromptTurns } from './external-conversation-prompt-turns'
 import type { LinkedConversation } from './external-conversation-links'
 import { conversationPane } from './external-conversation-types'
-import { isConversationReport } from './external-conversation-turn-opener'
+import { deliveredFrom, isConversationReport } from './external-conversation-turn-opener'
 import { turnLeave } from './external-conversation-thread-leaves'
 import { ToldWorkLinks } from './external-conversation-told-work-links'
 import { ConversationWorkers } from './external-conversation-workers'
@@ -290,11 +290,14 @@ export class ChatTurns {
       end.leave.settle()
       return endAdoptedTurn(end, this.deps.promptsAudience)
     }
-    // A turn begun in Orca never reached the conversation, so its end doesn't either.
-    if (shared && !heard) {
-      return end.leave.settle()
-    }
     void news.readTurn().then(async (turn) => {
+      const opener = turn.opener ?? turn.latestOpener
+      // A delivery a restart kept queued runs unmarked in memory; its journal still names it.
+      const redelivered = deliveredFrom(linked.link, opener?.body)
+      // A turn begun in Orca never reached the conversation, so its end doesn't either.
+      if (shared && !heard && !redelivered) {
+        return end.leave.settle()
+      }
       const reply = turnReply(linked.link, turn)
       const links = readOnce(() => this.toldLinks.next(paneKey, linked.link))
       const fill = this.deps.replyFill?.()
@@ -305,10 +308,9 @@ export class ChatTurns {
       const words = legacyTurnWords(turn, linked.link, replied, reply)
       // Mail finishing what its conversation asked (its workers' reports, another bot's answer to its
       // request) woke the chat, so the answer goes back there; other mail is answered in Orca.
-      const opener = turn.opener ?? turn.latestOpener
       const reported =
         origin === 'local' && !shared && Boolean(opener && isConversationReport(opener.body))
-      if (!heard && !reported) {
+      if (!heard && !reported && !redelivered) {
         // No one in the thread asked: a bot's turn Orca raised tells how it went, never what it said.
         if (linked.link.bot && promptRaisedBy(linked.link, turn.opener ?? null) === 'orca') {
           endAdoptedTurn(end, this.deps.promptsAudience, turn)
@@ -323,7 +325,7 @@ export class ChatTurns {
       ;(mirrored ? mirrored.release : this.deps.emit)({
         ...ended,
         ...end.turnFor(turn),
-        origin: reported ? 'delivery' : origin,
+        origin: reported || redelivered ? 'delivery' : origin,
         ...(words ? { lastAssistantMessage: words } : {}),
         ...turnFailure(end, turn),
         ...(workLinks.length > 0 ? { links: workLinks } : {})

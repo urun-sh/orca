@@ -28,6 +28,7 @@ import {
   readJournalConnectorReplies,
   readOwedJournalConnectorReplies
 } from './connector-replies/journal-connector-replies-read'
+import { readConnectorWaitingChats } from './journal-domain-queue-reads'
 import type { JournalConnectorReplyRow } from '../../../shared/agent-session/journal/journal-connector-reply'
 
 export type JournalSqlStoredRecords = Omit<AgentSessionStoreState, 'sessionTabs'> & {
@@ -58,6 +59,7 @@ export type JournalSqlDatabaseRead =
   | { kind: 'forgotten-chats'; after: string | null }
   | { kind: 'deleted-chats' }
   | { kind: 'connector-replies'; sessionId?: string }
+  | { kind: 'connector-waiting' }
   | { kind: 'connector-replies-owed'; account: string; after: string | null; limit: number }
   | {
       kind: 'connector-reply-unsent'
@@ -241,5 +243,7 @@ function read(
       }
     case 'deleted-chats':
       return { kind: 'deleted-chats', chats: readDeletedChats(db) }
+    case 'connector-waiting':
+      return { kind: 'sessions', sessionIds: readConnectorWaitingChats(db) }
   }
 }

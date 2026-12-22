@@ -1,8 +1,14 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import type { AgentJournalToolCallItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
 import type { ToolCallContent, ToolCallUpdate } from '../generated/acp-protocol.generated'
 import type { AcpAgentError } from '../transport/acp-errors'
-import type { AcpCompactionReply, AcpDialect, AcpModelCommandReply } from './acp-dialect'
+import type {
+  AcpBackgroundTaskUpdate,
+  AcpCompactionReply,
+  AcpDialect,
+  AcpModelCommandReply
+} from './acp-dialect'
 
 // Read raw result text instead of the repeated command echo in content.
 // Only timed foreground completion implies exit zero; service/background launches prove no exit.
@@ -29,6 +35,32 @@ const toolResultSchema = lazyZodSchema(() =>
   })
 )
 const asyncInputSchema = lazyZodSchema(() => z.looseObject({ async: z.literal(true) }))
+const asyncRunningSchema = lazyZodSchema(() =>
+  z.looseObject({
+    details: z.looseObject({ async: z.looseObject({ state: z.literal('running') }) })
+  })
+)
+const commandInputSchema = lazyZodSchema(() => z.looseObject({ command: z.string().min(1) }))
+
+// An async call returns at once and its command runs on; later updates of the call report it.
+function toolBackgroundTasks(
+  update: ToolCallUpdate,
+  tool: AgentJournalToolCallItem
+): AcpBackgroundTaskUpdate[] {
+  if (update.status !== 'completed' || !asyncRunningSchema.safeParse(update.rawOutput).success) {
+    return []
+  }
+  const command = commandInputSchema.safeParse(tool.input).data?.command
+  return [
+    {
+      taskId: update.toolCallId,
+      state: 'working',
+      parentToolUseId: update.toolCallId,
+      fallbackLabel: command ?? tool.name,
+      fallbackKind: command ? 'command' : 'unknown'
+    }
+  ]
+}
 
 function contentText(block: ToolCallContent | undefined): string | undefined {
   return block?.type === 'content' && block.content.type === 'text' ? block.content.text : undefined
@@ -149,6 +181,7 @@ export const OMP_ACP_DIALECT: AcpDialect = {
   clientCapabilities: { elicitation: { form: {} } },
   normalizeToolUpdate,
   compactionReply,
+  toolBackgroundTasks,
   modelCommand: {
     // #setModelById (acp-agent.ts) takes listed provider/id values only.
     refusedByOption: (error) => errorDetails(error)?.startsWith('Unknown ACP model: ') === true,

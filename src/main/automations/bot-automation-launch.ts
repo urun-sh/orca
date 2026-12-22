@@ -3,6 +3,7 @@ import type {
   AutomationBotResultsTo
 } from '../../shared/automations/automation-definition'
 import type { AutomationRun } from '../../shared/automations/history/automation-run'
+import { awaitAutomationRunBudget } from '../bots/bot-budget-automation-run'
 import { automationRunMemoryLabel } from '../bots/bot-turn-source'
 import { automationRunOperationId } from './launch/automation-run-operation'
 import { LINEAR_ISSUE_KEY_PATTERN } from '../../shared/connector-bot-linear-contract'
@@ -60,6 +61,8 @@ export type BotAutomationSessions = {
   release(sessionId: string): Promise<void>
   /** The bot's Chat, created on first use. */
   sendToChat(bot: Bot, text: string, run?: BotRunFields): Promise<BotRunSend>
+  /** Whether the chat a run would go into hosts a live call; false for a chat that is gone. */
+  inLiveCall(bot: Bot, destination: BotRunChat): Promise<boolean>
 }
 
 /** How a bot run ends: watch its turn from before the prompt is sent, then deliver its result. */
@@ -166,9 +169,13 @@ export function missedItsThread(
 export function createBotAutomationDispatcher(
   sessions: BotAutomationSessions,
   results: BotRunResults,
-  threads?: BotRunThreads
+  threads?: BotRunThreads,
+  budget?: Parameters<typeof awaitAutomationRunBudget>[3]
 ): AutomationBotLauncher {
-  return async ({ automation, run, target }) => {
+  return async ({ automation, run, target, holdBudget }) => {
+    // Before the watch and the prompt: a run the bot's budget lane holds begins nothing, and is
+    // started in arrival order once admitted.
+    await awaitAutomationRunBudget(target.bot.id, automation, run, budget, holdBudget)
     const turns = await results.watch()
     const asker = run.event ? automationEventAsker(run.event, target.bot.members) : null
     const text =
@@ -186,18 +193,28 @@ export function createBotAutomationDispatcher(
       ...(automationRun ? { automationRun } : {}),
       messageId: automationRunOperationId(run, 'run-message')
     }
-    const { runsIn } = target
+    let { runsIn } = target
     const chosenChat = automation.bot?.chat?.sessionId
     const saved = automation.bot?.resultsTo ?? 'chat'
-    const route: ThreadRoute =
+    let route: ThreadRoute =
       saved === 'thread' ? await threadRoute(threads, run, runsIn) : { kind: 'take' }
     // A new conversation that never opened has no chat to show why: the bot's Chat does.
-    const destination: BotRunChat =
+    let destination: BotRunChat =
       route.kind === 'owner'
         ? { kind: 'session', sessionId: route.chat.sessionId }
         : runsIn === 'chat' && chosenChat
           ? { kind: 'bot-chat', chatId: chosenChat }
           : { kind: 'chat' }
+    // A chat on a live call takes no run: it would answer after the call's turns, and the
+    // caller's next words wait behind it. The run goes to a new chat, as a `runsIn: new` one does.
+    if (await sessions.inLiveCall(target.bot, destination)) {
+      console.warn(
+        `[automations] ${automation.name}: the destination chat is on a live call; running in a new chat`
+      )
+      runsIn = 'new'
+      route = route.kind === 'owner' ? { kind: 'post', conversation: route.conversation } : route
+      destination = { kind: 'chat' }
+    }
     let send: BotRunSend
     try {
       send =
@@ -287,7 +304,7 @@ export function createBotAutomationDispatcher(
         )
         .finally(() => {
           // Only a conversation the run started is its own to release.
-          if (route.kind === 'take' && runsIn === 'new') {
+          if (runsIn === 'new' && destination.kind === 'chat') {
             void sessions.release(send.sessionId)
           }
         })

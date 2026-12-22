@@ -25,10 +25,14 @@ type SettledSend = {
 
 type SendSettlement = SettledSend | 'pending' | 'missing'
 
-/** `dispatched` ignores attempt-end evidence: a send handed over during a turn that ends without it can still open the next one. */
+/** `dispatched` ignores attempt-end evidence: a send handed over during a turn that ends without it can still open the next one.
+ *  `agent-has-it` waits until the host has handed the send to the agent: an accepted send the host still
+ *  holds is not there yet (item 3888: a voice call's bridge command accepted at 06:43:33Z reached the agent
+ *  at 06:57:03Z, long after its 30 s token). */
 export type SendSettlementPoint =
   | 'answered'
   | 'dispatched'
+  | 'agent-has-it'
   | 'handed-over'
   | 'handed-over-or-behind-command'
 
@@ -82,8 +86,13 @@ async function settledSend(
       ? submission.dispatchState === 'pending' && !ended
       : until === 'dispatched'
         ? submission.dispatchState === 'pending'
-        : isQueuedAgentJournalSubmission(submission) &&
-          !(until === 'handed-over-or-behind-command' && (await runningCommand(journal)))
+        : until === 'agent-has-it'
+          ? submission.dispatchState === 'pending' ||
+            (submission.dispatchState === 'accepted' &&
+              submission.handoverRecorded === true &&
+              submission.handedOverAt === undefined)
+          : isQueuedAgentJournalSubmission(submission) &&
+            !(until === 'handed-over-or-behind-command' && (await runningCommand(journal)))
   return waiting
     ? 'pending'
     : { cursor: await journal.cursor(), value: { clientMessageId, submission: observed } }

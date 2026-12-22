@@ -10,17 +10,21 @@ import { chatPaneKey } from '../../../external-conversations/external-conversati
 import type { VoiceTranscriptThread } from '../../../voice/voice-call-transcript'
 import { voiceCallLink } from '../../../voice/voice-host'
 import { sessionCallerOf } from '../../orchestration/addressing/orchestration-caller-identity'
+import { zulipTranscript } from '../../../zulip/zulip-bot-act'
 import { defineMethod, InvalidArgumentError, type RpcContext } from '../core'
 
 const TRANSCRIPT_POST_TIMEOUT_MS = 30_000
 
-/** Posts as the bot into the Slack thread the chat answers now, the one the link was asked from. */
-function threadTranscript(
+/** Posts as the bot into the Slack thread or Zulip conversation the chat answers now, the one the call was asked from. */
+export function threadTranscript(
   runtime: RpcContext['runtime'],
   botId: string,
   sessionId: string
 ): VoiceTranscriptThread | undefined {
   const target = runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(sessionId))
+  if (target?.key.source === 'zulip') {
+    return zulipTranscript(target.key.externalId)
+  }
   // A Slack conversation's id is `T:C:thread:UBOT`; its thread's ref is `slack:T:C:thread`.
   const thread =
     target?.key.source === 'slack' ? `slack:${target.key.externalId.split(':', 3).join(':')}` : null
@@ -90,6 +94,25 @@ function threadTranscript(
   }
 }
 
+/** The bot whose chat `callerSessionId` is, on this host. A session id names a chat only on its
+ *  own host, and only that chat asks for itself. */
+export function callingBot(
+  context: RpcContext,
+  callerSessionId: string
+): { id: string; name: string } {
+  const { runtime, pairedDeviceId } = context
+  runtime.bots.assertEnabled()
+  const verified = sessionCallerOf(context.orchestrationCaller)?.sessionId
+  const bot =
+    pairedDeviceId === undefined && (!verified || verified === callerSessionId)
+      ? botOfSession(runtime.bots, callerSessionId)
+      : null
+  if (!bot) {
+    throw new InvalidArgumentError("Run this from a bot's chat.")
+  }
+  return bot
+}
+
 export const BOT_VOICE_LINK_METHOD = defineMethod({
   name: 'bots.voiceLink',
   permission: 'workspace',
@@ -98,17 +121,12 @@ export const BOT_VOICE_LINK_METHOD = defineMethod({
     { callerSessionId, user },
     context
   ): Promise<{ url: string; expiresAt: string }> => {
-    const { runtime, pairedDeviceId } = context
-    runtime.bots.assertEnabled()
-    const verified = sessionCallerOf(context.orchestrationCaller)?.sessionId
-    // A session id names a chat only on its own host, and only that chat asks for its own link.
-    const bot =
-      pairedDeviceId === undefined && (!verified || verified === callerSessionId)
-        ? botOfSession(runtime.bots, callerSessionId)
-        : null
-    if (!bot) {
-      throw new InvalidArgumentError("Run this from a bot's chat.")
-    }
-    return voiceCallLink(bot, user, threadTranscript(runtime, bot.id, callerSessionId))
+    const bot = callingBot(context, callerSessionId)
+    return voiceCallLink(
+      bot,
+      user,
+      callerSessionId,
+      threadTranscript(context.runtime, bot.id, callerSessionId)
+    )
   }
 })

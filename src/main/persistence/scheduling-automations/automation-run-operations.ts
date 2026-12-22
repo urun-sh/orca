@@ -214,7 +214,13 @@ export function updateAutomationRun(
   }
   const now = Date.now()
   const previous = operations.state.automationRuns[index]
-  const { errorCode: _code, errorParams: _params, ...current } = previous
+  const { errorCode: _code, errorParams: _params, budgetHold: heldBefore, ...current } = previous
+  const budgetHold =
+    result.budgetHold !== undefined
+      ? result.budgetHold
+      : result.status === 'dispatching'
+        ? heldBefore
+        : undefined
   const workspaceId = result.workspaceId ?? current.workspaceId
   const workspaceDisplayName = Object.hasOwn(result, 'workspaceDisplayName')
     ? normalizeAutomationRunWorkspaceDisplayName(result.workspaceDisplayName ?? null)
@@ -253,6 +259,7 @@ export function updateAutomationRun(
     dispatchedAt:
       result.status === 'dispatched' ? (result.dispatchedAt ?? now) : current.dispatchedAt,
     ...(result.handledInTurn ? { handledInTurn: true as const } : {}),
+    ...(budgetHold ? { budgetHold } : {}),
     // Launch evidence is durable: the first recorded dispatch-start time survives later rewrites.
     ...((current.launchedAt ?? result.launchedAt) !== undefined
       ? { launchedAt: current.launchedAt ?? result.launchedAt }

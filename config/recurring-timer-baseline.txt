@@ -11,6 +11,7 @@
 1 src/main/automations/automation-service.ts
 1 src/main/backend/backend-desktop-owner-watch.ts # why: Linux backend polls main's pid every 2 s and stops once main is gone; Node exposes no exit event for a non-child pid
 1 src/main/bots/bot-access-request-watch.ts
+1 src/main/bots/bot-budget-admission.ts
 1 src/main/browser/extensions/native-messaging/browser-extension-native-ports.ts
 1 src/main/browser/extensions/web-store/browser-extension-webstore-updater.ts
 1 src/main/cli/appimage/appimage-serve-preparation.ts
@@ -39,6 +40,7 @@
 1 src/main/native-chat/agent-session-wire/recovery/structured-agent-session-usage-limit-continue.ts
 1 src/main/native-chat/agent-session-wire/termination/structured-agent-session-idle-sweep.ts
 1 src/main/notifications/desktop-presence-reporter.ts
+1 src/main/omp/omp-extensions-revision.ts
 1 src/main/orca-profiles/orca-server-sign-in.ts
 1 src/main/orcad/browser-providers/orcad-browser-install-park.ts
 1 src/main/orcad/diagnostics/orcad-event-loop-watchdog.ts
@@ -71,6 +73,8 @@
 1 src/main/startup/diagnostics/event-loop-stall-probe.ts
 1 src/main/startup/main-window/synthetic-title-runtime.ts
 1 src/main/telemetry/wsl-usage-reporter.ts
+1 src/main/voice/voice-call-liveness.ts
+1 src/main/voice/voice-call-transcript.ts
 1 src/main/webhooks/webhook-recovery-sweep.ts
 1 src/main/wsl/orcad/wsl-orcad-connect-stop-fence.ts
 1 src/renderer/src/app-shell/storage/use-app-session-persistence.ts

@@ -13,7 +13,8 @@ export type VoiceTranscriptThread = {
   attach: (file: { name: string; text: string; comment: string }) => Promise<void>
 }
 
-type Line = { who: 'you' | 'bot'; text: string }
+// A `chat` line is one message in the chat of a meeting the call joined, posted by `from`.
+type Line = { who: 'you' | 'bot'; text: string } | { who: 'chat'; from: string; text: string }
 
 /** How the caller is named in the thread: an email's name, never a Slack user id. */
 export function callerSpeakerName(by: string): string {
@@ -72,7 +73,11 @@ export function postCallTranscript(
     lines
       .map((line) => ({ ...line, text: line.text.trim() }))
       .filter((line) => line.text)
-      .map((line) => `${line.who === 'you' ? call.caller : call.botName}: ${line.text}`)
+      .map((line) =>
+        line.who === 'chat'
+          ? `${line.from} in the meeting chat: ${line.text}`
+          : `${line.who === 'you' ? call.caller : call.botName}: ${line.text}`
+      )
   const flush = (): void => {
     const fresh = turns
       .slice(posted.turn)
@@ -87,6 +92,17 @@ export function postCallTranscript(
   }
   bridge.on('message', (data, isBinary) => {
     const frame = isBinary ? null : parseBridgeFrame(data)
+    if (frame?.type === 'meeting-chat' && typeof frame.text === 'string') {
+      // The bot's own posts (`self`) are named as the bot; each message stays its own line.
+      const from =
+        frame.self === true
+          ? call.botName
+          : typeof frame.from === 'string' && frame.from
+            ? frame.from
+            : 'Someone'
+      turns.push({ who: 'chat', from, text: frame.text })
+      return
+    }
     if (frame?.type !== 'transcript' || typeof frame.text !== 'string') {
       return
     }

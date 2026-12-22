@@ -62,6 +62,11 @@ export const BOT_HANDLER_GROUPS: HandlerGroup[] = [
     load: async () => (await import('./bot-voice-link.js')).BOT_VOICE_LINK_HANDLERS
   },
   {
+    name: 'bot-join',
+    keys: ['bot join', 'bot leave'],
+    load: async () => (await import('./bot-join.js')).BOT_JOIN_HANDLERS
+  },
+  {
     name: 'bot-connectors',
     keys: ['bot connectors'],
     load: async () => (await import('./bot-connectors.js')).BOT_CONNECTORS_HANDLERS
@@ -163,5 +168,10 @@ export const BOT_HANDLER_GROUPS: HandlerGroup[] = [
       'slack attach'
     ],
     load: async () => (await import('../slack/slack.js')).SLACK_HANDLERS
+  },
+  {
+    name: 'zulip',
+    keys: ['zulip post', 'zulip provision', 'zulip call-link'],
+    load: async () => (await import('../zulip/zulip.js')).ZULIP_HANDLERS
   }
 ]

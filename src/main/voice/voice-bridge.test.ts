@@ -49,9 +49,16 @@ describe('voice bridge', () => {
     await expect(call.paired).resolves.toBe(extension)
 
     const late = bridges.mint()
-    now = 30_000
-    expect(bridges.claim(upgradeRequest(`/voice/bridge/${late.token}`))).toBeNull()
-    await expect(late.paired).resolves.toBeNull()
+    // Unarmed, a token waits for a command still queued in the bot's chat.
+    now = 60_000
+    const queued = bridges.claim(upgradeRequest(`/voice/bridge/${late.token}`))
+    expect(queued).toBeTypeOf('function')
+
+    const armed = bridges.mint()
+    armed.arm()
+    now = 90_000
+    expect(bridges.claim(upgradeRequest(`/voice/bridge/${armed.token}`))).toBeNull()
+    await expect(armed.paired).resolves.toBeNull()
   })
 
   it('refuses a forwarded bridge with 404 and a call from another Origin with 403', () => {
@@ -197,13 +204,16 @@ describe('voice bridge', () => {
       })
     )
     bot.send(JSON.stringify({ type: 'share', browser: false, computer: true }))
-    await expect.poll(() => computer).toEqual([true])
+    await expect.poll(() => computer).toEqual([['chat-1', true]])
     bot.close(1011, 'boom')
     expect(await ended).toEqual({
       type: 'ended',
       reason: "Ada's agent left the call (code 1011 boom)"
     })
-    await expect.poll(() => computer).toEqual([true, false])
+    await expect.poll(() => computer).toEqual([
+      ['chat-1', true],
+      ['chat-1', false]
+    ])
     close()
   })
 
@@ -214,17 +224,26 @@ describe('voice bridge', () => {
     await expect.poll(() => hostsLiveCall('chat-1')).toBe(false)
     close()
   })
+
+  it('joins a bot whose chat took the bridge command after the token would have expired', async () => {
+    // The chat hands its agent the command a minute after the dial; the token's 30 s start then.
+    const { browser, close } = await liveCall({ queuedMs: 60_000 })
+    expect(browser.readyState).toBe(WsClient.OPEN)
+    close()
+  })
 })
 
 /** A call to bot Ada through real sockets, live once the extension's `ready` reaches the browser. */
-async function liveCall() {
+async function liveCall({ queuedMs = 0 }: { queuedMs?: number } = {}) {
   let port = 0
   const extension = Promise.withResolvers<WsClient>()
-  const computer: boolean[] = []
+  const computer: [string, boolean][] = []
+  let now = Date.now()
   const routes = createVoiceRoutes({
-    bridges: new VoiceBridges(),
+    bridges: new VoiceBridges(() => now),
     listenerPort: () => port,
     startBridge: async (_botId, url) => {
+      now += queuedMs
       const socket = new WsClient(url)
       socket.on('open', () => {
         socket.send(JSON.stringify({ type: 'ready', sessionId: 's-1' }))
@@ -232,8 +251,8 @@ async function liveCall() {
       })
       return 'chat-1'
     },
-    setComputer: async (_botId, on) => {
-      computer.push(on)
+    setComputer: async (_botId, sessionId, on) => {
+      computer.push([sessionId, on])
     },
     restartAgent: async () => true,
     admin: {

@@ -10,6 +10,7 @@ import {
 } from '../../../shared/automations/launch/automation-precheck'
 import type { AutomationMainLauncher, AutomationLaunch } from '../launch/automation-launch'
 import { AutomationRunLaunchError } from '../launch/automation-launch'
+import { AutomationDispatchCancelledError } from './automation-dispatch-cancelled-error'
 import type { AutomationRunTargetResult } from '../ownership/run-target-resolution'
 import {
   automationRunFailure,
@@ -69,7 +70,18 @@ export async function runAutomationLaunch<Target extends RunTarget>(
   // The agent can finish before launch returns.
   const dispatchedAt = Date.now()
   try {
-    launch = await ctx.dispatcher({ automation, run, target })
+    launch = await ctx.dispatcher({
+      automation,
+      run,
+      target,
+      holdBudget: async (budgetHold) => {
+        const written = ctx.transition({ status: 'dispatching', budgetHold })
+        if (!written.applied) {
+          throw new AutomationDispatchCancelledError('The run changed while it was held.')
+        }
+        await written.run
+      }
+    })
   } catch (error) {
     const refusal =
       error instanceof AutomationDispatchRefusedError

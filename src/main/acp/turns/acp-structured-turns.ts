@@ -1,5 +1,5 @@
 import type { AcpStructuredTurnsDeps } from './acp-turn-dispatch-contract'
-// Steers wait for the active prompt to answer cancellation; agent-initiated turns accept sends directly.
+// Steers wait for the active prompt to answer cancellation, up to a bound; agent-initiated turns accept sends directly.
 
 import {
   agentSessionFailureFact,
@@ -17,14 +17,17 @@ import {
   AcpConnectionClosedError
 } from '../transport/acp-errors'
 import { acpPromptRejection } from './acp-prompt-failure'
+import { ACP_STEER_CANCEL_TIMEOUT_MS, AcpSteerCancel } from './acp-steer-cancel'
 import type { ContentBlock } from '../generated/acp-protocol.generated'
 
 type Send = { clientMessageId: string; prompt: ContentBlock[]; requestedAt: number }
 
 export class AcpStructuredTurns {
   private active: Send | null = null
-  // One cancel per prompt; failed writes allow a later steer to retry.
-  private steerCancelled: Send | null = null
+  private readonly steerCancel = new AcpSteerCancel<Send>(
+    () => this.deps.connection.cancel(),
+    (send) => this.retireHungPrompt(send)
+  )
   private readonly steers: Send[] = []
   private readonly unsettled = new Set<string>()
   private readonly idleWaiters = new Set<() => void>()
@@ -48,11 +51,7 @@ export class AcpStructuredTurns {
 
   /** Interactive requests wait for the person, including in turns the agent began itself, unless Stop or a steer cuts them short. */
   get acceptsRequests(): boolean {
-    return (
-      this.stopAt === null &&
-      (this.active === null || this.steerCancelled !== this.active) &&
-      !this.ended
-    )
+    return this.stopAt === null && !this.steerCancel.covers(this.active) && !this.ended
   }
 
   get heldSends(): ReadonlySet<string> {
@@ -188,6 +187,7 @@ export class AcpStructuredTurns {
 
   private withdrawSteers(): boolean {
     this.withdrawals += 1
+    this.steerCancel.disarm()
     const withdrawn = this.steers.splice(0)
     for (const send of withdrawn) {
       this.reject(
@@ -201,6 +201,7 @@ export class AcpStructuredTurns {
   /** Teardown rejects held steers; an unconfirmed active send remains unknown. */
   end(reason: string, cause?: Error): void {
     this.ended = true
+    this.steerCancel.release()
     for (const send of this.steers.splice(0)) {
       this.reject(send.clientMessageId, agentSessionFailureFact('providerExited'))
     }
@@ -211,7 +212,6 @@ export class AcpStructuredTurns {
       this.deps.settle({ clientMessageId: active.clientMessageId, state: 'unknown', reason })
     }
     this.active = null
-    this.steerCancelled = null
     this.notifyIdle()
   }
 
@@ -241,7 +241,7 @@ export class AcpStructuredTurns {
         if (this.active !== send) {
           return
         }
-        const cancelled = this.stopAt !== null || this.steerCancelled === send
+        const cancelled = this.stopAt !== null || this.steerCancel.covers(send)
         const { clientMessageId } = send
         lane.apply(
           lane.translator.promptResult(clientMessageId, result, this.deps.now(), cancelled)
@@ -296,12 +296,10 @@ export class AcpStructuredTurns {
   }
 
   private finish(send: Send): void {
+    this.steerCancel.release(send)
     if (this.active === send) {
       this.active = null
       this.stopAt = null
-    }
-    if (this.steerCancelled === send) {
-      this.steerCancelled = null
     }
     const next = this.ended ? undefined : this.steers.shift()
     if (next) {
@@ -311,23 +309,24 @@ export class AcpStructuredTurns {
     }
   }
 
-  /** Steering waits indefinitely for cancellation; Stop can still end the child. */
+  /** Steering waits for cancellation up to the bound, then retires the hung child; Stop can end it sooner. */
   private cancelForSteer(): void {
-    const send = this.active
-    if (!send) {
-      return
+    if (this.active) {
+      this.deps.withdrawRequests()
+      this.steerCancel.cancelFor(this.active, this.holdsSteers)
     }
-    this.deps.withdrawRequests()
-    if (this.steerCancelled === send) {
-      return
+  }
+
+  /** Held steers never reached the agent, so their cards wait again for the replacement child. */
+  private retireHungPrompt(send: Send): void {
+    if (this.active === send && !this.ended && this.holdsSteers) {
+      this.withdrawSteers()
+      this.ended = true
+      const minutes = ACP_STEER_CANCEL_TIMEOUT_MS / 60_000
+      this.deps.sessionLost(
+        new Error(`${this.deps.agentName} did not answer a cancel in ${minutes} minutes`)
+      )
     }
-    this.steerCancelled = send
-    this.deps.connection.cancel().catch(() => {
-      // A failed write lets the next steer retry.
-      if (this.steerCancelled === send) {
-        this.steerCancelled = null
-      }
-    })
   }
 
   private notifyIdle(): void {
