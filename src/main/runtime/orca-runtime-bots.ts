@@ -46,6 +46,7 @@ import { isStructuredAttentionMuted } from './agent-session/lifecycle/structured
 import { backfillInstalledBotBackgroundChats } from '../bots/bot-background-chat-backfill'
 import { runtimeBotItems } from '../bots/runtime-bot-items'
 import { botItemOfReport } from '../bots/bot-item-report-fact'
+import { acpOverflowPinnedChat } from '../bots/acp-overflow-pinned-chat'
 import { listeningClients } from './orchestration/federation/client-asks/client-ask-listeners'
 
 export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithLinearCommands {
@@ -275,7 +276,9 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithLinearCommands 
       }),
       assertQueuedMessageAllowed: (sessionId: string, messageId: string) =>
         this.assertStructuredQueuedMessageAllowed(sessionId, messageId),
-      onMessageAdmitted: (message: AdmittedMessage) => this.onChatMessageAdmitted(message)
+      onMessageAdmitted: (message: AdmittedMessage) => this.onChatMessageAdmitted(message),
+      acpOverflowPinned: (sessionId: string) =>
+        acpOverflowPinnedChat(sessionId, { bots: this.bots, store: store() })
     }
   }
 

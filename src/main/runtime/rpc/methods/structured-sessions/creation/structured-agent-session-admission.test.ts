@@ -9,6 +9,8 @@ import {
   NewChatAdmissionQueue,
   newChatAdmissionCap
 } from './structured-agent-session-admission'
+import { ACP_OVERFLOW_COMMAND_ENV, acpOverflowSessions } from './acp-overflow-sessions'
+import { acpWrappedLaunch } from '../../../../../acp/launch/acp-launch-wrapper'
 import { setStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { StructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host'
 import type { RpcContext } from '../../../core'
@@ -300,6 +302,8 @@ describe('newChatAdmissionCap', () => {
 describe('new chat admission call sites', () => {
   /** The host's live chat count, the same population the queue reads through the registry. */
   let live: number
+  /** Chats starting their agent again; the host counts them among its sessions too. */
+  let starting: string[]
   /** Done residents the fake host stops for a waiting chat, each freeing one live slot. */
   let evictable: number
   const ADMISSION_POLL_MS = 500
@@ -307,7 +311,8 @@ describe('new chat admission call sites', () => {
   const installHost = (): void =>
     setStructuredAgentSessionHost({
       deps: { store: { getConversation: () => undefined } },
-      chatSessionCount: () => live,
+      chatSessionIds: () =>
+        new Set([...Array.from({ length: live }, (_, index) => `live-${index}`), ...starting]),
       evictForAdmission: async () =>
         evictable > 0
           ? (evictable--, live--, { sessionId: 'done-resident', idleMs: 1 })
@@ -354,6 +359,7 @@ describe('new chat admission call sites', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     live = 40
+    starting = []
     evictable = 0
     installHost()
     vi.mocked(createStructuredAgentSessionForWorktree).mockClear()
@@ -479,5 +485,45 @@ describe('new chat admission call sites', () => {
       expect.any(String)
     )
     expect(createStructuredAgentSessionForWorktree).toHaveBeenCalledTimes(2)
+  })
+
+  describe('a chat resuming its omp agent', () => {
+    const SHIM = '/opt/orca/acp-sandbox-shim'
+    const omp = { command: 'omp', args: ['acp'] }
+    const overflowed = { command: SHIM, args: ['--', 'omp', 'acp'] }
+
+    beforeEach(() => {
+      process.env[ACP_OVERFLOW_COMMAND_ENV] = SHIM
+      process.env[NEW_CHAT_ADMISSION_CAP_ENV] = '5'
+      starting = ['resumed']
+    })
+
+    afterEach(() => {
+      delete process.env[ACP_OVERFLOW_COMMAND_ENV]
+      acpOverflowSessions.clear()
+    })
+
+    it('overflows at the cap, as after a restart, and keeps overflowing once a slot frees', () => {
+      live = 5
+      expect(acpWrappedLaunch('resumed', 'omp', omp, {})).toEqual(overflowed)
+      expect(acpOverflowSessions.has('resumed')).toBe(true)
+
+      live = 0
+      expect(acpWrappedLaunch('resumed', 'omp', omp, {})).toEqual(overflowed)
+    })
+
+    it('runs here below the cap, its own start not counted against it', () => {
+      live = 4
+      expect(acpWrappedLaunch('resumed', 'omp', omp, {})).toEqual(omp)
+      expect(acpOverflowSessions.has('resumed')).toBe(false)
+    })
+
+    it('keeps a pinned chat here at the cap', () => {
+      live = 5
+      expect(acpWrappedLaunch('resumed', 'omp', omp, { pinned: (id) => id === 'resumed' })).toEqual(
+        omp
+      )
+      expect(acpOverflowSessions.has('resumed')).toBe(false)
+    })
   })
 })
