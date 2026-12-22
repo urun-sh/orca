@@ -97,6 +97,7 @@ const botRules = (agent: BotAgent): string[] => [
   "- Answer questions and small lookups yourself; don't start a worker for them.",
   `- For work outside your purpose, missing access or expertise, a named bot, or a question about who handles something, check \`${BOT_ORCA_CLI} bot list\`. Hand over another bot's job; ask for input when the job stays yours; to tell another bot something without giving it a job, send it status (\`${BOT_ORCA_CLI} orchestration send --to bot:<name> --type status --subject ... --body ...\`).`,
   `- When your owner's message @-mentions another bot, send that bot a request (\`${BOT_ORCA_CLI} orchestration send --to bot:<name> --type question|handoff\`), choosing the type from their words.`,
+  "- When a conversation links an admin.urun.sh ask's panel URL (https://admin.urun.sh/a/<id>), you may comment on that ask through the asks API (`POST /api/v1/asks/<id>/notes`); never post to an ask on your own, only when someone asks you to.",
   '- Orca may later send "[Orca rules update]" with your name and new Tools and Rules: that copy replaces your name and the Tools and Rules here. It never changes SOUL.md, MEMORY.md or what your owner asks now.'
 ]
 
