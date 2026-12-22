@@ -70,7 +70,7 @@ it('at start takes the mentions and DMs sent since the last handled message, eac
       const username = `${zulipShortName(BOT)}-bot@zulip.test`
       answer({ bots: [{ username, full_name: 'Ada', api_key: 'key' }] })
     } else if (path === '/users') {
-      answer({ members: [] })
+      answer({ members: [{ user_id: 35, email: 'member@zulip.test' }] })
     } else if (path.startsWith('/users/')) {
       answer({ user: { user_id: BOT_USER } })
     } else if (path === '/register') {
@@ -101,7 +101,8 @@ it('at start takes the mentions and DMs sent since the last handled message, eac
   const credentialPath = join(dir, 'zulip-bots.json')
   writeFileSync(
     credentialPath,
-    JSON.stringify({ realm, email: 'orca@zulip.test', apiKey: 'key' })
+    // The sender is the realm's owner, who may always wake a bot.
+    JSON.stringify({ realm, email: 'orca@zulip.test', apiKey: 'key', owners: ['member@zulip.test'] })
   )
   const handledPath = join(dir, ZULIP_HANDLED_FILE)
   writeFileSync(handledPath, JSON.stringify({ [realm]: 100 }))
@@ -121,6 +122,7 @@ it('at start takes the mentions and DMs sent since the last handled message, eac
   const runtime = {
     getExternalConversationSeam: () => seam,
     bots: { enabled: () => true, list: () => [{ id: BOT, name: 'Ada', agent: 'claude' }] },
+    listAutomations: () => [],
     onBotsWritten: () => () => {},
     ensureStructuredAgentSessionHost: async () => undefined
   } as unknown as OrcaRuntimeService
