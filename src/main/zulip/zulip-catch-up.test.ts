@@ -13,9 +13,10 @@ import type { ZulipMessage } from './zulip-conversation-key'
 // A message sent while Orca restarted was on no event queue, so nobody ever answered it.
 const BOT = 'ada00000-0000-4000-8000-000000000000'
 const BOT_USER = 36
-const now = () => Math.floor(Date.now() / 1000)
+const NOW = Date.parse('2026-12-22T12:00:00Z') / 1000
+type FakeZulipAnswer = Record<string, unknown>
 
-function dm(id: number, timestamp = now()): ZulipMessage {
+function dm(id: number, timestamp = NOW): ZulipMessage {
   return {
     id,
     sender_id: 35,
@@ -45,18 +46,21 @@ function channelMessage(id: number, content: string): ZulipMessage {
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) {
+  for (const cleanup of cleanups.splice(0).toReversed()) {
     cleanup()
   }
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
 it('at start takes the mentions and DMs sent since the last handled message, each once', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  // The 30 min window is measured from this clock.
+  vi.setSystemTime(NOW * 1000)
   let received: ZulipMessage[] = [
     dm(99),
     dm(101),
-    dm(102, now() - 31 * 60),
+    dm(102, NOW - 31 * 60),
     dm(104),
     channelMessage(105, 'no mention, in a topic Ada is not in')
   ]
@@ -64,7 +68,8 @@ it('at start takes the mentions and DMs sent since the last handled message, eac
   let live: ZulipMessage[] = [dm(101)]
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://zulip')
-    const answer = (body: object) => response.end(JSON.stringify({ result: 'success', ...body }))
+    const answer = (body: FakeZulipAnswer) =>
+      response.end(JSON.stringify({ result: 'success', ...body }))
     const path = url.pathname.replace('/api/v1', '')
     if (path === '/bots') {
       const username = `${zulipShortName(BOT)}-bot@zulip.test`
@@ -102,7 +107,12 @@ it('at start takes the mentions and DMs sent since the last handled message, eac
   writeFileSync(
     credentialPath,
     // The sender is the realm's owner, who may always wake a bot.
-    JSON.stringify({ realm, email: 'orca@zulip.test', apiKey: 'key', owners: ['member@zulip.test'] })
+    JSON.stringify({
+      realm,
+      email: 'orca@zulip.test',
+      apiKey: 'key',
+      owners: ['member@zulip.test']
+    })
   )
   const handledPath = join(dir, ZULIP_HANDLED_FILE)
   writeFileSync(handledPath, JSON.stringify({ [realm]: 100 }))
@@ -130,6 +140,7 @@ it('at start takes the mentions and DMs sent since the last handled message, eac
   const run = async (upTo: number) => {
     const stop = installZulipConnector({ runtime, credentialPath })
     try {
+      // Real sockets on a loaded CI runner can outlast the 1 s default.
       await vi.waitFor(() => expect(saved()).toBe(upTo), { timeout: 5_000 })
     } finally {
       stop()

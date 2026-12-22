@@ -1,6 +1,7 @@
 // A message a bot's queue heard, as the conversation seam takes it: a mention or a 1:1 DM asks; a
 // later message in a topic the bot is in follows, unless it names another bot, as a Slack thread
 // reply does. A new chat starts, a linked one gets the message.
+import { dirname, join } from 'node:path'
 import type { ConnectorAsker } from '../../shared/connectors/connector-cloud-contract'
 import { runtimeConversationHost } from '../external-conversations/external-conversation-runtime-host'
 import type { ConversationKey } from '../external-conversations/external-conversation-types'
@@ -12,9 +13,56 @@ import {
   type ZulipMessage,
   type ZulipPlace
 } from './zulip-conversation-key'
+import { ZULIP_HANDLED_FILE, ZulipHandledMessages, catchUpZulipBot } from './zulip-catch-up'
+import { listenToZulipQueue } from './zulip-event-queue'
 import type { ZulipBotUser, ZulipRoster } from './zulip-roster'
 
 const CONTEXT_MESSAGES = 10
+
+/** Every bot takes its messages: those on its queue and, once it has one, those sent while this host
+ *  had none. */
+export async function listenAsZulipBots(
+  runtime: OrcaRuntimeService,
+  roster: ZulipRoster,
+  options: {
+    credentialPath: string
+    realm: string
+    signal: AbortSignal
+    send: (user: ZulipBotUser, place: ZulipPlace, text: string) => Promise<void>
+  }
+): Promise<void> {
+  const { credentialPath, realm, signal, send } = options
+  const handled = await ZulipHandledMessages.load(
+    join(dirname(credentialPath), ZULIP_HANDLED_FILE),
+    realm,
+    roster.users.size
+  )
+  if (signal.aborted) {
+    return
+  }
+  for (const user of roster.users.values()) {
+    const take = (message: ZulipMessage, flags: string[], missed?: { followUps: boolean }) =>
+      handled
+        .take(user.userId, message.id, () =>
+          wakeOnZulipMessage(
+            runtime,
+            roster,
+            user,
+            message,
+            flags,
+            (place, text) => send(user, place, text),
+            missed
+          )
+        )
+        .catch((error: unknown) => console.warn('[zulip] could not deliver a message', error))
+    void listenToZulipQueue(
+      user,
+      signal,
+      (message, flags) => void take(message, flags),
+      () => void catchUpZulipBot(user, handled, signal, take)
+    )
+  }
+}
 
 export async function wakeOnZulipMessage(
   runtime: OrcaRuntimeService,

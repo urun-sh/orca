@@ -3,6 +3,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import * as z from 'zod'
 import type { ZulipMessage } from './zulip-conversation-key'
+import { ZULIP_RETRY_MAX_MS, ZULIP_RETRY_MIN_MS, zulipBackoff } from './zulip-event-queue'
 import type { ZulipBotUser } from './zulip-roster'
 
 /** Beside the credential file. */
@@ -123,7 +124,9 @@ export async function missedZulipMessages(
       signal
     )
     if (!found_oldest && messages[0] && wanted(messages[0])) {
-      console.warn(`[zulip] ${user.fullName} missed more than one read; older ones are not answered`)
+      console.warn(
+        `[zulip] ${user.fullName} missed more than one read; older ones are not answered`
+      )
     }
     for (const message of messages) {
       newest = Math.max(newest, message.id)
@@ -133,4 +136,30 @@ export async function missedZulipMessages(
     }
   }
   return { newest, missed: [...found.values()].sort((a, b) => a.message.id - b.message.id) }
+}
+
+/** Takes what `user` missed, oldest first, as its queue would have; a failed read is tried again. */
+export async function catchUpZulipBot(
+  user: ZulipBotUser,
+  handled: ZulipHandledMessages,
+  signal: AbortSignal,
+  take: (message: ZulipMessage, flags: string[], missed: { followUps: boolean }) => Promise<void>
+): Promise<void> {
+  for (let delay = ZULIP_RETRY_MIN_MS; !signal.aborted;) {
+    try {
+      const { newest, missed } = await missedZulipMessages(user, handled.since, signal)
+      for (const { message, flags } of missed) {
+        await take(message, flags, { followUps: handled.since !== null })
+      }
+      handled.caughtUp(newest)
+      return
+    } catch (error) {
+      if (signal.aborted) {
+        return
+      }
+      console.warn(`[zulip] could not read what ${user.fullName} missed; trying again`, error)
+      await zulipBackoff(delay, signal)
+      delay = Math.min(delay * 2, ZULIP_RETRY_MAX_MS)
+    }
+  }
 }
