@@ -2,7 +2,7 @@ import { OrchestrationError } from '../../../../../../orchestration/orchestratio
 
 /** A healthy placement takes seconds: one still going after this is stuck, and it holds one of the
  *  few long-poll slots every worker start needs. */
-export const WORKER_PLACEMENT_TIMEOUT_MS = 5 * 60_000
+const PLACEMENT_TIMEOUT_MS = 5 * 60_000
 
 /** One wait per Dispatch, in this runtime only: a restart ends it (see settleRestartCutWorkerStart). */
 const waits = new Map<string, { controller: AbortController; ended: Promise<void> }>()
@@ -36,13 +36,15 @@ export function cancelWorkerStartWait(dispatchId: string): void {
     )
 }
 
-/** Runs `place`, giving up after `timeoutMs` or on a stop or abandon. Its filesystem waits cannot be
- *  interrupted, so it carries on: the aborted signal tells it to start no agent. */
+/** Runs `place`, giving up on a stop or abandon, or after 5 minutes (longer if the caller asked to
+ *  wait longer). Its filesystem waits cannot be interrupted, so it carries on: the aborted signal
+ *  tells it to start no agent. */
 export async function awaitWorkerPlacement<T>(
   dispatchId: string,
-  timeoutMs: number,
+  requestedTimeoutMs: number | undefined,
   place: (signal: AbortSignal) => Promise<T>
 ): Promise<T> {
+  const timeoutMs = Math.max(PLACEMENT_TIMEOUT_MS, requestedTimeoutMs ?? 0)
   const controller = new AbortController()
   const givenUp = Promise.withResolvers<never>()
   controller.signal.addEventListener('abort', () => givenUp.reject(controller.signal.reason), {

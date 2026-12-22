@@ -27,6 +27,7 @@ import {
   type OrchestrationWorkerLaunchReceipt
 } from '../launch/worker-launch-preferences'
 import { recordWorkerLaunchObservation } from '../../../../../../orchestration/workers/launch/worker-launch-observation'
+import { awaitWorkerPlacement } from '../readiness/worker-start-waits'
 
 /** Name only the two required fields so untyped worktree accessors cannot introduce any into unions. */
 type PlacedWorktree = { id: string; repoId: string }
@@ -87,9 +88,16 @@ export const EXISTING_WORKTREE_SETUP: WorkerSetupReceipt = {
   state: 'not_applicable'
 }
 
-export async function placeWorkerAgent(
-  args: WorkerAgentPlacementArgs
+/** Bounded, so a placement that never settles cannot hold its start's long-poll slot for good. */
+export function placeWorkerAgent(
+  args: Omit<WorkerAgentPlacementArgs, 'signal'>
 ): Promise<WorkerAgentPlacement> {
+  return awaitWorkerPlacement(args.dispatchId, args.params.timeoutMs, (signal) =>
+    runPlacement({ ...args, signal })
+  )
+}
+
+async function runPlacement(args: WorkerAgentPlacementArgs): Promise<WorkerAgentPlacement> {
   const existing = args.creationTarget ? undefined : requirePlacement(args.resolvedWorktree)
   if (existing && args.params.terminal) {
     args.effects.push({
