@@ -9,12 +9,7 @@ import type { ExternalConversationSeam } from '../external-conversations/externa
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { parseZulipExternalId, type ZulipPlace } from './zulip-conversation-key'
 import { provisionZulipBots, type ZulipProvisioned } from './zulip-bot-users'
-import {
-  ZULIP_RETRY_MAX_MS,
-  ZULIP_RETRY_MIN_MS,
-  listenToZulipQueue,
-  zulipBackoff
-} from './zulip-event-queue'
+import { ZULIP_RETRY_MAX_MS, ZULIP_RETRY_MIN_MS, zulipBackoff } from './zulip-event-queue'
 import {
   loadZulipRoster,
   readZulipCredential,
@@ -24,7 +19,7 @@ import {
   type ZulipLoggedIn,
   type ZulipRoster
 } from './zulip-roster'
-import { wakeOnZulipMessage } from './zulip-wakes'
+import { listenAsZulipBots } from './zulip-wakes'
 
 const CREDENTIAL_CHECK_MS = 60_000
 // Zulip's limit is 10000 characters a message.
@@ -105,7 +100,9 @@ export class ZulipConnector {
       this.halt()
       if (credential) {
         this.run = new AbortController()
-        void this.begin(credential, this.run.signal)
+        this.begin(credential, this.run.signal).catch((error: unknown) =>
+          console.error('[zulip] could not start', error)
+        )
       }
       return
     }
@@ -133,13 +130,12 @@ export class ZulipConnector {
     this.roster = ready
     console.log(`[zulip] ${ready.users.size} bots on ${credential.realm}`)
     this.watchSeam()
-    for (const user of ready.users.values()) {
-      void listenToZulipQueue(user, signal, (message, flags) => {
-        wakeOnZulipMessage(this.deps.runtime, ready, user, message, flags, (place, text) =>
-          this.send(user, place, text)
-        ).catch((error: unknown) => console.warn('[zulip] could not deliver a message', error))
-      })
-    }
+    await listenAsZulipBots(this.deps.runtime, ready, {
+      credentialPath: this.deps.credentialPath,
+      realm: credential.realm,
+      signal,
+      send: (user, place, text) => this.send(user, place, text)
+    })
   }
 
   /** The seam's turn ends post the final message back; the seam can come later or be replaced. */

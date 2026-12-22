@@ -21,13 +21,16 @@ export async function zulipBackoff(ms: number, signal: AbortSignal): Promise<voi
 
 type ZulipEvent = { id: number; type: string; message?: ZulipMessage; flags?: string[] }
 
-/** Every message the bot can see (all public channels, its DMs) until the signal aborts. */
+/** Every message the bot can see (all public channels, its DMs) until the signal aborts.
+ *  `onRegistered` runs once, when the first queue is there: what came before it is on no queue. */
 export async function listenToZulipQueue(
   user: ZulipBotUser,
   signal: AbortSignal,
-  onMessage: (message: ZulipMessage, flags: string[]) => void
+  onMessage: (message: ZulipMessage, flags: string[]) => void,
+  onRegistered: () => void
 ): Promise<void> {
   let queue: { id: string; last: number } | null = null
+  let registeredOnce = false
   let delay = ZULIP_RETRY_MIN_MS
   while (!signal.aborted) {
     try {
@@ -39,6 +42,10 @@ export async function listenToZulipQueue(
           signal
         )
         queue = { id: registered.queue_id, last: registered.last_event_id }
+        if (!registeredOnce) {
+          registeredOnce = true
+          onRegistered()
+        }
       }
       const { events } = await user.api.call<{ events: ZulipEvent[] }>(
         'GET',
