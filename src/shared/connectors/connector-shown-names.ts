@@ -35,7 +35,9 @@ export function shownPersonName(name: string | undefined): string | null {
 
 // A Zulip place is "#channel > topic", kept as written so the bot can act on it, less what could end
 // the header's line, close its bracket, or pose as its next part or a role.
-const ZULIP_PLACE_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Ps}\p{Pe}·\u0387\u2022\u2219\u22C5\u30FB]/gu
+// Escapes only: the orcad server bundle refuses a non-ASCII character in a regex literal.
+const ZULIP_PLACE_UNSAFE =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Ps}\p{Pe}\u00B7\u0387\u2022\u2219\u22C5\u30FB]/gu
 // Fits Zulip's 60-character channel and topic names together.
 const MAX_ZULIP_PLACE_LENGTH = 128
 
