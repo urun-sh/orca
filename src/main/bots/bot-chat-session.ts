@@ -9,6 +9,7 @@ import {
 import type { AgentMessageSource } from '../../shared/agent-session/journal/agent-session-message-source'
 import type { Bot, BotAgent } from '../../shared/bot-types'
 import { botOnSetup } from '../../shared/bots/bot-agent-setup'
+import { botLaunchPinsModel } from '../../shared/bots/bot-launch'
 import type { StructuredAgentSessionCreateOptions } from '../native-chat/agent-session-wire/acquisition/structured-agent-session-create-options'
 import { agentSessionSendBodyFingerprint } from '../../shared/agent-session/requests/structured-agent-session-send-mutation'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
@@ -41,6 +42,7 @@ import { botMessageBody, type BotRunFields } from './bot-run-fields'
 import { BotSessionRefusedError } from './bot-session-refused-error'
 import { showBotSessionTab } from './bot-session-tab-show'
 import { supportedStructuredSeedOptions } from '../runtime/agent-session/installation/structured-agent-runtime-metadata'
+import { markFoundingModelPinned } from '../runtime/agent-session/launch/founding-model-source'
 
 export type BotChatHost = StructuredAgentTurnHost & BotHomeHost & QueuedCarryHost
 
@@ -264,6 +266,9 @@ export async function startBotSession(
     input.background === true
   )
   const launch = supportedStructuredSeedOptions(bot.agent, saved)
+  if (launch.model && botLaunchPinsModel(bot, launch.model)) {
+    markFoundingModelPinned(sessionId, launch.model)
+  }
   const dropped = Object.keys(saved).filter((key) => !(key in launch))
   if (dropped.length) {
     console.warn(

@@ -30,7 +30,7 @@ import { HANDED_WORKSPACES_MAX, HandedWorkspaceSchema } from '../bots/bot-made-f
 import { BotProposalSchema, BotProposalSeedSchema } from '../bots/bot-proposal'
 import { BotTakeOverSchema } from '../bots/bot-take-over'
 import { BotLookAroundSchema, botLookAround, patchLookAround } from '../bots/bot-look-around'
-import { BotLaunchSchema } from '../bots/bot-launch'
+import { BotLaunchSchema, type BotLaunchSource } from '../bots/bot-launch'
 import {
   BOT_OFFER_ALREADY_ANSWERED,
   BotOfferAnswerUpdateSchema,
@@ -294,6 +294,8 @@ export type BotHostUpdates = BotUpdateParams['updates'] &
   Pick<Bot, 'acceptedOffers' | 'handedPairedWorkspaces' | 'itemsSeen'> & {
     /** Host-only: a wait of this bot's was cancelled. */
     cancelledWait?: BotCancelledWait
+    /** Host-only: absent on a launch update means configuration. */
+    launchSource?: BotLaunchSource
   }
 export type BotDeleteParams = z.infer<typeof BotDelete>
 export { BotAvatarRead, BotAvatarUpload, type BotAvatarUploadParams } from './bot-avatar-params'
@@ -330,6 +332,7 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
   const {
     permissionMode,
     launch,
+    launchSource,
     removeMember,
     removeMembers,
     addMembers,
@@ -400,8 +403,10 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
   }
   if (launch) {
     next.launch = launch
+    next.launchSource = launchSource ?? 'pin'
   } else if (launch === null || (rest.agent !== undefined && rest.agent !== bot.agent)) {
     delete next.launch
+    delete next.launchSource
   }
   return next
 }

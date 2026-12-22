@@ -29,6 +29,10 @@ import type { AgentCliVersionReader } from '../../agent-launch/preflight/agent-c
 import { AgentCliInstallationError } from '../../native-chat/agent-launch/agent-cli-installation-error'
 import type { StructuredAgentLaunchPartResolver } from '../../runtime/agent-session/launch/structured-agent-launch-composition'
 import {
+  modelSourceEnvironment,
+  ORCA_ACP_MODEL_SOURCE_ENV
+} from '../../runtime/agent-session/launch/founding-model-source'
+import {
   LEGACY_NATIVE_CHAT_VISUALS_DIR_ENV,
   NATIVE_CHAT_SCRATCH_DIR_ENV,
   withNativeChatVisualsEnv
@@ -291,6 +295,7 @@ export function acpStructuredLaunchPart(
     // A load restores the conversation's own model, and a stale role there would stop the agent
     // before it opens; resumed chats apply their model through the session instead.
     const model = spec.launchesWithModel && !head ? record.options?.model : undefined
+    const modelSource = modelSourceEnvironment(identity.sessionId, model)
     const args = [
       ...spec.args({ fullAccess, pluginDirs: skill?.pluginDirs ?? [], model }),
       ...(skill?.args ?? []),
@@ -338,14 +343,19 @@ export function acpStructuredLaunchPart(
           : null
       },
       env: withNativeChatVisualsEnv(
-        withSessionMcpToolsEnv({ ...env, ...skill?.env, ...instructions?.env }, tools),
+        withSessionMcpToolsEnv(
+          { ...env, ...skill?.env, ...instructions?.env, ...modelSource },
+          tools
+        ),
         visualsLoaded
       ),
       inheritedEnvToDelete: [
         ...envToDelete,
         // An inherited scratch directory belongs to a different chat.
         ...(visualsLoaded ? [] : [NATIVE_CHAT_SCRATCH_DIR_ENV]),
-        LEGACY_NATIVE_CHAT_VISUALS_DIR_ENV
+        LEGACY_NATIVE_CHAT_VISUALS_DIR_ENV,
+        // Deleted after `env` is laid over, so only an unpinned launch may delete it.
+        ...(ORCA_ACP_MODEL_SOURCE_ENV in modelSource ? [] : [ORCA_ACP_MODEL_SOURCE_ENV])
       ]
     }
   })
