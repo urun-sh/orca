@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { ORCA_SCRUB_SAFE_PANE_ENV } from '../../shared/agent-hook-listener/transport/agent-hook-scrub-safe-env'
 import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { hasHtmlFenceCandidate } from '../../shared/markdown/html-document-fences'
@@ -29,6 +28,7 @@ import {
 import { readMessageText } from '../slack/slack-action-args'
 import type { ActionResult } from '../slack/slack-action-format'
 import { replyWithHtmlPages } from './bot-reply-html-pages'
+import { uploadZulipFiles } from '../zulip/zulip-file-upload'
 import {
   formatAttached,
   formatOffered,
@@ -130,17 +130,12 @@ async function replyWithFiles(
     throw error
   })
   if (staged === null) {
-    // Zulip takes the bytes with the reply, from this host rather than Orca Cloud.
-    const inline = await Promise.all(
-      files.map(async (file) => ({
-        name: file.name,
-        data: (await readFile(file.path)).toString('base64')
-      }))
-    )
+    // Zulip takes the bytes from this host rather than Orca Cloud.
+    const uploaded = await uploadZulipFiles(client, sessionId, files)
     return client
       .call<ActionResult & { place?: string; posts: number }>(
         'zulip.reply',
-        { sessionId, ...withText(text), files: inline },
+        { sessionId, ...withText(text), files: uploaded },
         { timeoutMs: REPLY_TIMEOUT_MS }
       )
       .catch(refusalOf)

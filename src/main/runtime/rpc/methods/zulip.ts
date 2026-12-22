@@ -1,14 +1,35 @@
 // `orca zulip post|provision|call-link` and `orca bot reply --file` in Zulip: this host's Zulip connector, as the calling bot.
-import { ZulipPost, ZulipReply } from '../../../../shared/rpc-contract/zulip-params'
+import {
+  ZULIP_MAX_FILE_BYTES,
+  ZulipPost,
+  ZulipReply
+} from '../../../../shared/rpc-contract/zulip-params'
 import { botOfSession } from '../../../bots/bot-session-tabs'
 import { chatPaneKey } from '../../../external-conversations/external-conversation-chat'
-import { ZulipRefusal } from '../../../zulip/zulip-connector'
+import { getAgentSessionAttachmentStore } from '../../../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
+import { ZulipRefusal, type ZulipFile } from '../../../zulip/zulip-connector'
 import { asZulip, connectedZulip, replyOnZulip } from '../../../zulip/zulip-bot-act'
 import { callingBot } from './bots-voice-link'
 import { defineMethod } from '../core'
 
-const filesOf = (files: { name: string; data: string }[] | undefined) =>
-  (files ?? []).map((file) => ({ name: file.name, bytes: Buffer.from(file.data, 'base64') }))
+/** The bytes the CLI uploaded to this host's chat attachment store. */
+const filesOf = (files: { name: string; path: string }[] = []): Promise<ZulipFile[]> =>
+  Promise.all(
+    files.map(async ({ name, path }) => {
+      const store = getAgentSessionAttachmentStore()
+      if (!store) {
+        throw new Error('Chat attachments are not available on this host')
+      }
+      const bytes = await store.readUpload(path)
+      if (bytes.byteLength > ZULIP_MAX_FILE_BYTES) {
+        throw new ZulipRefusal(
+          'connector_refused',
+          `${name} is over the ${ZULIP_MAX_FILE_BYTES / (1024 * 1024)} MiB limit for a Zulip file; nothing was posted.`
+        )
+      }
+      return { name, bytes }
+    })
+  )
 
 export const ZULIP_METHODS = [
   defineMethod({
@@ -18,7 +39,8 @@ export const ZULIP_METHODS = [
     handler: async ({ callerSessionId, channel, topic, text, files }, context) => {
       const bot = callingBot(context, callerSessionId)
       const zulip = connectedZulip()
-      await asZulip(() => zulip.postToChannel(bot.id, channel, topic, text ?? '', filesOf(files)))
+      const uploaded = await filesOf(files)
+      await asZulip(() => zulip.postToChannel(bot.id, channel, topic, text ?? '', uploaded))
       return { status: 'posted' as const, place: `#${channel.replace(/^#/, '')} > ${topic}` }
     }
   }),
@@ -37,7 +59,7 @@ export const ZULIP_METHODS = [
           'Run this from a bot chat a Zulip message woke.'
         )
       }
-      await replyOnZulip(bot.id, paneKey, undefined, target, text ?? '', filesOf(files))
+      await replyOnZulip(bot.id, paneKey, undefined, target, text ?? '', await filesOf(files))
       return { status: 'posted' as const, place: target.place, posts: 1 }
     }
   }),
