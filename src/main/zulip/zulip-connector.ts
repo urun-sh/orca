@@ -56,8 +56,9 @@ export class ZulipConnector {
   private login: ZulipLoggedIn | null = null
   private roster: ZulipRoster | null = null
   private watched: { seam: ExternalConversationSeam; release: () => void } | null = null
-  // Per conversation, the turn that answered with `orca bot reply`; its end then posts no words.
-  private readonly answered = new Map<string, number>()
+  // Per conversation, the words `orca bot reply` posted in a turn; that turn's end doesn't post
+  // them a second time.
+  private readonly replied = new Map<string, { turnId: number; words: Set<string> }>()
   private timer: ReturnType<typeof setInterval> | null = null
 
   constructor(
@@ -151,14 +152,14 @@ export class ZulipConnector {
           return
         }
         const externalId = event.conversation.externalId
-        // A turn that already answered with `orca bot reply` posts nothing more.
-        const answered = event.turnId !== null && this.answered.get(externalId) === event.turnId
-        this.answered.delete(externalId)
+        const replied = this.replied.get(externalId)
+        this.replied.delete(externalId)
+        const final = event.lastAssistantMessage
         const words =
-          event.lastAssistantMessage && !isQuietBotResult(event.lastAssistantMessage)
-            ? answered
+          final && !isQuietBotResult(final)
+            ? replied?.turnId === event.turnId && replied.words.has(final.trim())
               ? null
-              : event.lastAssistantMessage
+              : final
             : event.failure
               ? `I couldn't finish that (${event.failure.category.replaceAll('_', ' ')}).`
               : null
@@ -230,10 +231,12 @@ export class ZulipConnector {
     if (parseZulipExternalId(target.externalId)?.botUserId !== this.userOf(botId).userId) {
       throw new ZulipRefusal('connector_refused', 'That conversation is another bot’s.')
     }
-    if (target.turnId !== null) {
-      this.answered.set(target.externalId, target.turnId)
-    }
     await this.post(target.externalId, text, files)
+    if (target.turnId !== null) {
+      const replied = this.replied.get(target.externalId)
+      const words = replied?.turnId === target.turnId ? replied.words : new Set<string>()
+      this.replied.set(target.externalId, { turnId: target.turnId, words: words.add(text.trim()) })
+    }
   }
 
   /** `orca bot reply --react`: an emoji, by Zulip name, on the message that woke the run. */
