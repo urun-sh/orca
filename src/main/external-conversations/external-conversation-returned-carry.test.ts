@@ -252,6 +252,16 @@ it('leaves content refusals and edited cards as cards; the message still goes', 
   expect(returnedIds().sort()).toEqual(['big', 'editing', 'empty'])
 })
 
+it('leaves a refused continuation as a card: it names the conversation but is Orca’s words', () => {
+  const { origin: _, connectorDelivery: __, ...continuation } = asked('d', 'Continue your work')
+  failedStart('continuation', continuation)
+
+  const next = sendNext('next', 'hello')
+  expect(next.carried.cards).toEqual([])
+  expect(next.admit()).toBe(true)
+  expect(returnedIds()).toEqual(['continuation'])
+})
+
 it('refuses the admission when a carried card changed since it was read', () => {
   failedStart('root', asked('d-root', 'root'))
   const next = sendNext('next', 'follow-up')

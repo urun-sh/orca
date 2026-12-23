@@ -63,6 +63,8 @@ export function carriesReturnedCard(
     !body.command &&
     !body.from &&
     !body.connectorClaim &&
+    // A continuation names the conversation too, but is Orca's own words, not its message.
+    body.origin === 'connector' &&
     body.connectorConversation?.source === link.source &&
     body.connectorConversation.externalId === link.externalId &&
     kind !== undefined &&
