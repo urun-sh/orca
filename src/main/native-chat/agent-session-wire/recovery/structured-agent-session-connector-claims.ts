@@ -1,4 +1,5 @@
 import type { AgentJournalConnectorClaim } from '../../../../shared/agent-session/journal/agent-journal-bot-message-fields'
+import type { AgentJournalMessageItem } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { JournalConnectorReplyCut } from '../../../../shared/agent-session/journal/journal-connector-reply'
 
 /** What a continuation about to be sent for a cut claims of the connector requests the cut owed
@@ -8,33 +9,50 @@ export type ConnectorClaimSource = (
   cut: JournalConnectorReplyCut
 ) => Promise<AgentJournalConnectorClaim | undefined>
 
-let source: ConnectorClaimSource | null = null
+/** The conversation that heard the cut turn and takes its answer itself, not through the outbox. */
+export type ContinuedConversationSource = (
+  sessionId: string,
+  cutTurnId: string
+) => Promise<AgentJournalMessageItem['connectorConversation']>
+
+/** What a continuation of a cut carries for connectors. */
+export type ConnectorContinuation = Pick<
+  AgentJournalMessageItem,
+  'connectorClaim' | 'connectorConversation'
+>
+
+let claims: ConnectorClaimSource | null = null
+let conversations: ContinuedConversationSource | null = null
 
 /** The running connectors' claim source; null when they stop. */
 export function setConnectorClaimSource(next: ConnectorClaimSource | null): void {
-  source = next
+  claims = next
 }
 
-/** A claim never holds up a continuation: without connectors, or when reading fails, it claims
- *  nothing and its requests end as their cut does. */
-export async function connectorClaimFor(
+export function setContinuedConversationSource(next: ContinuedConversationSource | null): void {
+  conversations = next
+}
+
+/** Never holds up a continuation: a source that is off or fails adds nothing, and the cut's
+ *  requests end as their cut does. */
+export async function connectorContinuationOf(
   sessionId: string,
   cut: JournalConnectorReplyCut
-): Promise<AgentJournalConnectorClaim | undefined> {
-  try {
-    return (await source?.(sessionId, cut)) ?? undefined
-  } catch (error) {
-    console.warn('[agent-session] claiming connector requests for a continuation failed', error)
-    return undefined
+): Promise<ConnectorContinuation> {
+  const read = async <T>(what: string, from: () => Promise<T> | undefined) => {
+    try {
+      return await from()
+    } catch (error) {
+      console.warn(`[agent-session] ${what} for a continuation failed`, error)
+      return undefined
+    }
   }
-}
-
-/** A restart continuation's claim: for its marker's cut, when the marker names one. */
-export function restartConnectorClaim(
-  sessionId: string,
-  marker: { work?: { id: string } }
-): Promise<AgentJournalConnectorClaim | undefined> {
-  return marker.work
-    ? connectorClaimFor(sessionId, { turnId: marker.work.id, kind: 'restart' })
-    : Promise.resolve(undefined)
+  const connectorClaim = await read('claiming connector requests', () => claims?.(sessionId, cut))
+  const connectorConversation = await read('reading the conversation of a cut turn', () =>
+    conversations?.(sessionId, cut.turnId)
+  )
+  return {
+    ...(connectorClaim ? { connectorClaim } : {}),
+    ...(connectorConversation ? { connectorConversation } : {})
+  }
 }

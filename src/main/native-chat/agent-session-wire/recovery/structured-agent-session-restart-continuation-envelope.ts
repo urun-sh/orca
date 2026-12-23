@@ -1,6 +1,8 @@
-import { restartConnectorClaim } from './structured-agent-session-connector-claims'
+import {
+  connectorContinuationOf,
+  type ConnectorContinuation
+} from './structured-agent-session-connector-claims'
 import { agentSessionMessagePayload } from '../../../../shared/agent-session/requests/structured-agent-session-send-mutation'
-import type { AgentJournalConnectorClaim } from '../../../../shared/agent-session/journal/agent-journal-bot-message-fields'
 import { createHash } from 'node:crypto'
 import type { AgentJournalMessageItem } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import { computeAgentSessionPayloadFingerprint } from '../../../../shared/agent-session/lifecycle/operations/agent-session-mutation-envelope'
@@ -10,13 +12,13 @@ import type { AgentSessionMutationEnvelope } from '../../../../shared/agent-sess
 
 export function restartContinuationBody(
   marker: Pick<AgentSessionResumeMarker, 'activity'>,
-  claim?: AgentJournalConnectorClaim
+  carried?: ConnectorContinuation
 ): AgentJournalMessageItem {
   return {
     kind: 'message',
     role: 'user',
     blocks: [{ type: 'text', text: restartContinuationMessage(marker) }],
-    ...(claim ? { connectorClaim: claim } : {})
+    ...carried
   }
 }
 
@@ -59,16 +61,16 @@ export function restartContinuationEnvelope(
   fence: number,
   marker: Pick<AgentSessionResumeMarker, 'activity'>,
   continuationId: string,
-  claim?: AgentJournalConnectorClaim
+  carried?: ConnectorContinuation
 ): { envelope: AgentSessionMutationEnvelope; body: AgentJournalMessageItem } {
-  const body = restartContinuationBody(marker, claim)
+  const body = restartContinuationBody(marker, carried)
   return {
     body,
     envelope: {
       sessionId,
       clientOperationId: continuationId,
       expectedRuntimeFence: fence,
-      // Over what the provider gets, as every send's: a host-written claim never reaches it.
+      // Over what the provider gets, as every send's: host-written fields never reach it.
       payloadFingerprint: computeAgentSessionPayloadFingerprint({
         method: 'agentSession.send',
         sessionId,
@@ -78,14 +80,16 @@ export function restartContinuationEnvelope(
   }
 }
 
-/** The envelope a continuation sends: claiming, for its marker's cut, the connector requests that
- *  cut owes (Phase 1). */
+/** The envelope a continuation sends: carrying, for its marker's cut, the connector requests that
+ *  cut owes (Phase 1) and the conversation its answer goes to. */
 export async function continuationEnvelopeOf(
   sessionId: string,
   fence: number,
   marker: Pick<AgentSessionResumeMarker, 'activity'> & { work?: { id: string } },
   continuationId: string
 ): Promise<{ envelope: AgentSessionMutationEnvelope; body: AgentJournalMessageItem }> {
-  const claim = await restartConnectorClaim(sessionId, marker)
-  return restartContinuationEnvelope(sessionId, fence, marker, continuationId, claim)
+  const carried = marker.work
+    ? await connectorContinuationOf(sessionId, { turnId: marker.work.id, kind: 'restart' })
+    : undefined
+  return restartContinuationEnvelope(sessionId, fence, marker, continuationId, carried)
 }

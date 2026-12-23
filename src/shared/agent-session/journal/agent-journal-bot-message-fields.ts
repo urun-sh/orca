@@ -40,8 +40,9 @@ export type AgentJournalBotMessageFields = {
   /** Beside `origin`: who asked and where, for the chat's tag on the message. Host-written. */
   asker?: ConnectorMessageAsker
   /** The conversation whose delivery this message is, as it was when delivered; never rewritten, so
-   *  a turn it opens stays that conversation's though the chat is later linked elsewhere.
-   *  Host-written, never sent to the agent. */
+   *  a turn it opens stays that conversation's though the chat is later linked elsewhere. A restart
+   *  or usage-limit continuation (no `origin`) names the cut turn's. Host-written, never sent to the
+   *  agent. */
   connectorConversation?: { source: string; externalId: string }
   /** Every message this one delivered (it and the later ones of its batch) came from a person who
    *  can ask the bot in its Slack thread: only then may its turn leave the thread. Host-written,

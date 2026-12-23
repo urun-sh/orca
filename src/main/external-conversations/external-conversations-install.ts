@@ -4,7 +4,7 @@ import {
   leaveLines,
   type LeaveLinesCloud
 } from './external-conversation-leave-lines'
-import { setConnectorClaimSource } from '../native-chat/agent-session-wire/recovery/structured-agent-session-connector-claims'
+import { installContinuationSources } from './external-conversation-continued-turn'
 import type { AgentTransitionDetector } from '../agent-hooks/observations/agent-transition-detector'
 import type { RuntimeWorktreeLifecycleEvent } from '../runtime/workspaces/lifecycle/worktree-lifecycle-event'
 import { isRefOf } from '../../shared/connector-place-names'
@@ -272,7 +272,7 @@ function connectorReplyOutbox(
       : {})
   })
   settleWith(recovery)
-  setConnectorClaimSource((sessionId, cut) => recovery.claimFor(sessionId, cut))
+  installContinuationSources(store, (sessionId, cut) => recovery.claimFor(sessionId, cut), signal)
   let unwatchStatus: (() => void) | undefined
   let unwatchPauses: (() => void) | undefined
   const boot = () => {
@@ -302,7 +302,6 @@ function connectorReplyOutbox(
     stop()
     unwatchStatus?.()
     unwatchPauses?.()
-    setConnectorClaimSource(null)
     recovery.dispose()
   })
   boot()
