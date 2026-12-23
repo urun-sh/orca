@@ -100,3 +100,19 @@ describe('an omp worker launch', () => {
     expect(await spawned(CHAT)).toEqual({ command: 'omp', args: ['acp'] })
   })
 })
+
+describe('ORCA_ACP_ROOT_COMMAND', () => {
+  it('runs every omp launch through it, outside the worker command', async () => {
+    vi.stubEnv('ORCA_ACP_ROOT_COMMAND', '/opt/urun/acp-root-gate')
+    vi.stubEnv('ORCA_ACP_WORKER_COMMAND', '/opt/urun/acp-sandbox')
+    registerWorker(WORKER)
+    expect(await spawned(CHAT)).toEqual({
+      command: '/opt/urun/acp-root-gate',
+      args: ['--', 'omp', 'acp']
+    })
+    expect(await spawned(WORKER)).toEqual({
+      command: '/opt/urun/acp-root-gate',
+      args: ['--', '/opt/urun/acp-sandbox', '--', 'omp', 'acp']
+    })
+  })
+})
